@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 proj = Path(sys.argv[1] if len(sys.argv) > 1 else "App/LiveContainer.xcodeproj/project.pbxproj")
+app = proj.parent.parent
 s = proj.read_text()
 
 if "SideHubJIT" not in s:
@@ -98,6 +99,18 @@ if "Embed SideStore" not in s:
 s = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = 1[56]\.\d+;", "IPHONEOS_DEPLOYMENT_TARGET = 17.4;", s)
 # user script sandboxing would block the embed script from reading build/ outputs
 s = s.replace("ENABLE_USER_SCRIPT_SANDBOXING = YES;", "ENABLE_USER_SCRIPT_SANDBOXING = NO;")
+
+# real signing for Release (upstream ships Release unsigned for IPA builds)
+s = s.replace("CODE_SIGNING_REQUIRED = NO;", "CODE_SIGNING_REQUIRED = YES;")
+s = s.replace('CODE_SIGN_IDENTITY = "";', 'CODE_SIGN_IDENTITY = "Apple Development";')
+s = s.replace("DEVELOPMENT_TEAM = AAAAA11111;", 'DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";')
+
+# free Apple IDs cannot sign these entitlements
+for ent in [app / "entitlements.xml", app / "entitlements.catalyst.xml", app / "LiveProcess" / "LiveProcess.entitlements"]:
+    if ent.exists():
+        t = ent.read_text()
+        t = re.sub(r"\s*<key>com\.apple\.developer\.(kernel\.increased-memory-limit|healthkit[\w.-]*)</key>\s*(<true/>|<array>.*?</array>)", "", t, flags=re.S)
+        ent.write_text(t)
 
 proj.write_text(s)
 print("patched", proj)
