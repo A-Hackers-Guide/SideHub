@@ -140,7 +140,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 
                 if true { // SideHub: always the simple grid
                     VStack(spacing: 18) {
-                        SideHubStatusCard(openSettings: { sharedModel.selectedTab = .settings })
                         if filteredApps.isEmpty && searchContext.debouncedQuery.isEmpty {
                             sideHubEmptyState
                         } else if searchContext.debouncedQuery.isEmpty {

@@ -39,6 +39,11 @@ struct LCTabView: View {
                     Label("Stats", systemImage: "chart.bar.fill")
                 }
                 .tag(LCTabIdentifier.stats)
+            SideHubStatusView()
+                .tabItem {
+                    Label("Status", systemImage: "checkmark.shield.fill")
+                }
+                .tag(LCTabIdentifier.status)
             SideHubSettingsView()
                 .tabItem {
                     Label("Settings", systemImage: "gearshape.fill")
@@ -122,7 +127,7 @@ struct LCTabView: View {
             // sidehub://refresh — for Siri, Shortcuts automations and the Mac helper
             SideHubLog.log("refresh", "Opened \(url.absoluteString)")
             if url.host?.lowercased() == "refresh" {
-                sharedModel.selectedTab = .apps
+                sharedModel.selectedTab = .status
                 Task { await SideHubRefresh.refreshIfNeeded(force: true, interactive: true) }
             } else if url.host?.lowercased() == "settings" {
                 sharedModel.selectedTab = .settings
@@ -130,6 +135,8 @@ struct LCTabView: View {
                 sharedModel.selectedTab = .widgets
             } else if url.host?.lowercased() == "stats" {
                 sharedModel.selectedTab = .stats
+            } else if url.host?.lowercased() == "status" {
+                sharedModel.selectedTab = .status
             }
             return
         }

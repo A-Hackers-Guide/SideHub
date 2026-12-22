@@ -208,7 +208,6 @@ private struct SideHubCarouselTile: View {
 
 struct SideHubStatsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
-    @ObservedObject private var status = SideHubStatus.shared
     @State private var tick = 0
 
     private var rows: [(app: LCAppModel, seconds: Double, launches: Int)] {
@@ -229,15 +228,6 @@ struct SideHubStatsView: View {
                         stat("Played", SideHubPlayStats.format(total), "hourglass", .orange)
                         stat("Launches", "\(data.map(\.launches).reduce(0, +))", "play.fill", .blue)
                         stat("Apps", "\(data.count)", "square.grid.2x2.fill", .purple)
-                    }
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                }
-                Section {
-                    HStack(spacing: 12) {
-                        stat("Signed", status.expiry.map { daysLeft($0) } ?? "—", "signature",
-                             status.expiryIsUrgent ? .red : .green)
-                        stat("JIT", status.jit.isReady ? "Ready" : "Off", "bolt.fill", status.jit.isReady ? .green : .gray)
                     }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
@@ -277,12 +267,6 @@ struct SideHubStatsView: View {
             .refreshable { tick += 1 }
         }
         .navigationViewStyle(.stack)
-    }
-
-    private func daysLeft(_ date: Date) -> String {
-        let days = date.timeIntervalSinceNow / 86400
-        if days <= 0 { return "Expired" }
-        return days < 1 ? "<1 day" : "\(Int(days))d"
     }
 
     private func stat(_ title: String, _ value: String, _ symbol: String, _ color: Color) -> some View {
