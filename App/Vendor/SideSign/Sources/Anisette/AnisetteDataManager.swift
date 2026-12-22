@@ -433,7 +433,7 @@ public final class AnisetteDataManager: @unchecked Sendable {
             }
         }
 
-        let clientInfo = headers?.clientInfo ?? Constants.Anisette.defaultClientInfo
+        let clientInfo = ClientInfoFix.appleSafe(headers?.clientInfo ?? Constants.Anisette.defaultClientInfo)
         let client = try await getClient(for: resolvedMode, clientInfo: clientInfo)
 
         do {

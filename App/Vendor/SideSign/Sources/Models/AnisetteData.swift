@@ -71,7 +71,7 @@ public struct AnisetteData: Sendable, Codable, Equatable, Hashable {
             $0.routingInfo = self.routingInfo
             $0.deviceID = self.deviceID
             $0.serialNumber = self.serialNumber
-            $0.clientInfo = self.clientInfo
+            $0.clientInfo = ClientInfoFix.appleSafe(self.clientInfo)
             $0.userAgent = self.userAgent
             $0.clientTime = self.clientTime
             $0.locale = self.locale

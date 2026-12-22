@@ -400,11 +400,25 @@ public final class SideHubAccount: ObservableObject {
             identifier = UUID()
             UserDefaults.standard.set(identifier.uuidString, forKey: Keys.anisetteID)
         }
-        let (data, newBlob) = try await AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
-            servers: [server], identifier: identifier, existingAdiBlob: Vault.data(Keys.adiBlob),
-            onSuccess: { url in SideHubLog.log("account", "Anisette from \(url.host ?? url.absoluteString)") })
-        if let newBlob { Vault.set(newBlob, Keys.adiBlob) }
-        return data
+        // Each anisette server provisions its own machine state; never hand one server's state to another.
+        let blobKey = Keys.adiBlob + "|" + (server.host ?? server.absoluteString)
+        Vault.remove(Keys.adiBlob)   // shared blob from older builds
+        func fetch(_ blob: Data?) async throws -> AnisetteData {
+            let (data, newBlob) = try await AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
+                servers: [server], identifier: identifier, existingAdiBlob: blob,
+                onSuccess: { url in SideHubLog.log("account", "Anisette from \(url.host ?? url.absoluteString)") })
+            if let newBlob { Vault.set(newBlob, blobKey) }
+            return data
+        }
+        let saved = Vault.data(blobKey)
+        do {
+            return try await fetch(saved)
+        } catch where saved != nil {
+            // Stale or mismatched provisioning: start fresh with this server once.
+            log("Anisette state for \(server.host ?? "server") was stale; provisioning again")
+            Vault.remove(blobKey)
+            return try await fetch(nil)
+        }
     }
 
     // MARK: Error wording
