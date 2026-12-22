@@ -165,7 +165,12 @@ public final class SideHubAccount: ObservableObject {
 
     /// Re-signs everything with the saved account. Used by the Refresh button, background
     /// refresh, the Mac helper and Shortcuts. Never shows UI when `interactive` is false.
+    private var refreshing = false
+
     public func refresh(bundleID: String, interactive: Bool = true) async -> Bool {
+        guard !refreshing else { return false }   // a tap while one is already running
+        refreshing = true
+        defer { refreshing = false }
         self.interactive = interactive
         guard let appleID, isSignedIn else {
             stage = .failed("Sign in with your Apple ID first.")
@@ -377,6 +382,7 @@ public final class SideHubAccount: ObservableObject {
 
     private func ensureConnection() async -> Bool {
         if TunnelManager.shared.isConnected { return true }
+        if SideHubJIT.repairPairingFile() { SideHubJIT.connect(reconnect: true) }
         guard SideHubJIT.hasPairingFile else {
             log("No pairing file; can't reach developer services")
             return false
