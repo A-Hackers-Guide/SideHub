@@ -159,6 +159,7 @@ struct SideHubSettingsView: View {
             Toggle(isOn: $expiryAlerts) { Label("Expiry alerts", systemImage: "bell.badge") }
                 .onChange(of: expiryAlerts) { _, on in
                     if on { Task { expiryAlerts = await status.requestNotificationPermission() } }
+                    else { status.scheduleExpiryNotifications() }   // removes pending alerts
                 }
             Button {
                 UIPasteboard.general.string = "sidehub://refresh"

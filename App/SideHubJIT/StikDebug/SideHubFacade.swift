@@ -52,6 +52,8 @@ public enum SideHubJIT {
 
     /// Accepts a .plist / .mobiledevicepairing from the file picker, Files, AirDrop or the Mac helper.
     public static func importPairingFile(from url: URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         if let data = try? Data(contentsOf: url), isUSBPairRecord(data) {
             SideHubLog.log("jit", "Ignored a USB pairing record; SideHub needs the iPhone's own pairing")
             throw NSError(domain: "SideHub", code: 1, userInfo: [NSLocalizedDescriptionKey:

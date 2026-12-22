@@ -73,15 +73,37 @@ enum SideHubBackup {
             throw BackupError.restoreFailed("no Documents or Library folder inside")
         }
         // Keep LiveContainer's container metadata (keychain group etc.) from the current container.
+        // Current saves are moved aside first and put back if anything fails, so a failed restore
+        // never leaves half-deleted saves.
         let keep = ["LCContainerInfo.plist"]
-        for item in try fm.contentsOfDirectory(at: container, includingPropertiesForKeys: nil)
-        where !keep.contains(item.lastPathComponent) {
-            try fm.removeItem(at: item)
+        let aside = work.appendingPathComponent("previous", isDirectory: true)
+        try fm.createDirectory(at: aside, withIntermediateDirectories: true)
+        var movedAside: [String] = []
+        var movedIn: [String] = []
+        do {
+            for item in try fm.contentsOfDirectory(at: container, includingPropertiesForKeys: nil)
+            where !keep.contains(item.lastPathComponent) {
+                try fm.moveItem(at: item, to: aside.appendingPathComponent(item.lastPathComponent))
+                movedAside.append(item.lastPathComponent)
+            }
+            for item in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            where !keep.contains(item.lastPathComponent) {
+                try fm.moveItem(at: item, to: container.appendingPathComponent(item.lastPathComponent))
+                movedIn.append(item.lastPathComponent)
+            }
+        } catch {
+            for name in movedIn { try? fm.removeItem(at: container.appendingPathComponent(name)) }
+            for name in movedAside {
+                try? fm.moveItem(at: aside.appendingPathComponent(name), to: container.appendingPathComponent(name))
+            }
+            throw BackupError.restoreFailed("couldn't replace the saves (\(error.localizedDescription)); your old saves were kept")
         }
-        for item in try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
-        where !keep.contains(item.lastPathComponent) {
-            try fm.moveItem(at: item, to: container.appendingPathComponent(item.lastPathComponent))
-        }
+    }
+
+    /// True while the app's saves are open in a running copy of the app.
+    static func isInUse(_ model: LCAppModel) -> Bool {
+        guard let folder = model.uiSelectedContainer?.folderName ?? model.appInfo.dataUUID else { return false }
+        return LCSharedUtils.getContainerUsingLCScheme(withFolderName: folder) != nil
     }
 
     private static func zip(directory: URL, to dest: URL) throws {

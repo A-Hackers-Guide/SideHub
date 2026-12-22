@@ -98,8 +98,14 @@ struct SideHubAppGrid: View {
         }
         .fileImporter(isPresented: $pickingRestore, allowedContentTypes: [.zip]) { result in
             guard case .success(let url) = result, let target = restoreTarget else { return }
-            do { try SideHubBackup.restore(backup: url, into: target) }
-            catch { onError(error.localizedDescription) }
+            guard !SideHubBackup.isInUse(target) else {
+                onError("Close \(target.appInfo.displayName() ?? "the app") first (hold three fingers on it), then restore.")
+                return
+            }
+            Task.detached(priority: .userInitiated) {
+                do { try SideHubBackup.restore(backup: url, into: target) }
+                catch { await MainActor.run { onError(error.localizedDescription) } }
+            }
         }
     }
 
@@ -114,8 +120,12 @@ struct SideHubAppGrid: View {
         } label: { Label("Copy Home Screen link", systemImage: "plus.app") }
         Divider()
         Button {
-            do { SideHubBackup.share(try SideHubBackup.makeBackup(for: app)) }
-            catch { onError(error.localizedDescription) }
+            Task.detached(priority: .userInitiated) {
+                do {
+                    let url = try SideHubBackup.makeBackup(for: app)
+                    await MainActor.run { SideHubBackup.share(url) }
+                } catch { await MainActor.run { onError(error.localizedDescription) } }
+            }
         } label: { Label("Back up saves", systemImage: "externaldrive.badge.plus") }
         Button {
             restoreTarget = app

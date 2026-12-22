@@ -517,12 +517,14 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     /// New apps launch with JIT unless the user turned it off for that app.
     func applySideHubJITDefault() {
-        guard jitByDefault else { return }
+        // Every app is "decided" once, whatever the setting, so turning the default on later
+        // never overrides choices made per app.
         var decided = Set(UserDefaults.standard.stringArray(forKey: "SHJITDecidedApps") ?? [])
         for app in sharedModel.apps {
             guard let key = app.appInfo.relativeBundlePath, !decided.contains(key) else { continue }
-            app.uiIsJITNeeded = true
             decided.insert(key)
+            guard jitByDefault else { continue }
+            app.uiIsJITNeeded = true
             SideHubLog.log("apps", "JIT turned on for \(app.appInfo.displayName() ?? key)")
         }
         UserDefaults.standard.set(Array(decided), forKey: "SHJITDecidedApps")
@@ -657,6 +659,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
 
     
     func startInstallApp(_ fileUrl:URL) async {
+        guard !installprogressVisible else {
+            errorInfo = "Another app is still installing. Try again when it's done."
+            errorShow = true
+            return
+        }
+        // Whatever happens, never leave the progress bar up.
+        defer { self.installprogressVisible = false }
         do {
             self.installprogressVisible = true
             try await installIpaFile(fileUrl)

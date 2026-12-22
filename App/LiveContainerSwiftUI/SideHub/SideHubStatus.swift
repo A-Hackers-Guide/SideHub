@@ -86,6 +86,7 @@ final class SideHubStatus: ObservableObject {
 
     /// The Mac helper drops a pairing file into Documents/SideHub/Inbox over USB or Wi-Fi.
     private func importFromInbox() {
+        notice = nil   // only report what arrived this time
         let fm = FileManager.default
         guard let items = try? fm.contentsOfDirectory(at: Self.inboxURL, includingPropertiesForKeys: nil) else { return }
         for item in items where ["plist", "mobiledevicepairing"].contains(item.pathExtension.lowercased()) {
@@ -154,7 +155,8 @@ final class SideHubStatus: ObservableObject {
 
     func requestNotificationPermission() async -> Bool {
         let granted = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-        if granted { scheduleExpiryNotifications() }
+        UserDefaults.standard.set(granted, forKey: "SHExpiryAlerts")
+        scheduleExpiryNotifications()
         return granted
     }
 
@@ -162,7 +164,7 @@ final class SideHubStatus: ObservableObject {
         let center = UNUserNotificationCenter.current()
         let ids = ["sidehub.expiry.48h", "sidehub.expiry.24h", "sidehub.expiry.2h"]
         center.removePendingNotificationRequests(withIdentifiers: ids)
-        guard let expiry else { return }
+        guard UserDefaults.standard.bool(forKey: "SHExpiryAlerts"), let expiry else { return }
         let offsets: [(String, TimeInterval, String)] = [
             (ids[0], 48 * 3600, "SideHub expires in 2 days"),
             (ids[1], 24 * 3600, "SideHub expires tomorrow"),

@@ -19,7 +19,7 @@ struct SideHubSetupView: View {
     @State private var step = 0
     @State private var pickingPairingFile = false
     @State private var message: String?
-    @State private var notificationsOn = false
+    @AppStorage("SHExpiryAlerts") private var notificationsOn = false
 
     private let lastStep = 4
 

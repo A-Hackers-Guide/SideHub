@@ -103,13 +103,19 @@ struct SideHubAppOptionsView: View {
             }
             .fileImporter(isPresented: $pickingRestore, allowedContentTypes: [.zip]) { result in
                 guard case .success(let url) = result else { return }
-                do {
-                    try SideHubBackup.restore(backup: url, into: model)
-                    log("Saves restored")
-                    message = "Saves restored."
-                } catch {
-                    log("Restore failed: \(error.localizedDescription)")
-                    message = error.localizedDescription
+                guard !SideHubBackup.isInUse(model) else {
+                    message = "Close \(model.appInfo.displayName() ?? "the app") first (hold three fingers on it), then restore."
+                    return
+                }
+                message = "Restoring…"
+                let model = model
+                Task.detached(priority: .userInitiated) {
+                    do {
+                        try SideHubBackup.restore(backup: url, into: model)
+                        await MainActor.run { log("Saves restored"); message = "Saves restored." }
+                    } catch {
+                        await MainActor.run { log("Restore failed: \(error.localizedDescription)"); message = error.localizedDescription }
+                    }
                 }
             }
             .confirmationDialog("Delete \(model.appInfo.displayName() ?? "this app")?", isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -132,13 +138,15 @@ struct SideHubAppOptionsView: View {
     }
 
     private func backUp() {
-        do {
-            let url = try SideHubBackup.makeBackup(for: model)
-            log("Saves backed up")
-            SideHubBackup.share(url)
-        } catch {
-            log("Backup failed: \(error.localizedDescription)")
-            message = error.localizedDescription
+        message = "Backing up…"
+        let model = model
+        Task.detached(priority: .userInitiated) {
+            do {
+                let url = try SideHubBackup.makeBackup(for: model)
+                await MainActor.run { log("Saves backed up"); message = nil; SideHubBackup.share(url) }
+            } catch {
+                await MainActor.run { log("Backup failed: \(error.localizedDescription)"); message = error.localizedDescription }
+            }
         }
     }
 

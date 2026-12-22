@@ -25,6 +25,7 @@ enum SideHubRefresh {
     /// Call from application(_:didFinishLaunchingWithOptions:).
     static func registerAtLaunch() {
         SideHubJIT.removeUnusablePairingFile()   // an earlier helper sent a USB pair record
+        Task { @MainActor in SideHubTwoFactorPresenter.shared.start() }
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskID, using: nil) { task in
             guard let task = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
             handle(task)
@@ -47,16 +48,37 @@ enum SideHubRefresh {
         catch { SideHubLog.log("refresh", "Couldn't schedule background refresh: \(error.localizedDescription)") }
     }
 
+    private final class TaskCompletion: @unchecked Sendable {
+        private let task: BGTask
+        private let lock = NSLock()
+        private var done = false
+        init(_ task: BGTask) { self.task = task }
+        func finish(_ success: Bool) {
+            lock.lock(); defer { lock.unlock() }
+            guard !done else { return }
+            done = true
+            task.setTaskCompleted(success: success)
+        }
+    }
+
     static func cancel() { BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: taskID) }
 
     private static func handle(_ task: BGAppRefreshTask) {
         schedule()
+        // Complete exactly once: either when the work ends or when iOS says time is up.
+        // An uncompleted task gets SideHub killed and future background refreshes throttled.
+        let completion = TaskCompletion(task)
         let work = Task { @MainActor in
             SideHubLog.log("refresh", "Background refresh started")
             let ok = await refreshIfNeeded(interactive: false)
-            task.setTaskCompleted(success: ok)
+            SideHubLog.log("refresh", "Background refresh \(ok ? "finished" : "didn't finish")")
+            completion.finish(ok)
         }
-        task.expirationHandler = { work.cancel() }
+        task.expirationHandler = {
+            SideHubLog.log("refresh", "Background time ran out; will try again later or when SideHub opens")
+            work.cancel()
+            completion.finish(false)
+        }
     }
 
     /// Refreshes when signing has less than 3 days left (or always, with `force`).

@@ -5,6 +5,7 @@
 //  SideHub's own Apple ID sign-in form and two-factor code prompt.
 //
 
+import Combine
 import SwiftUI
 import SideHubJIT
 
@@ -117,19 +118,45 @@ struct SideHubSignInView: View {
 
 // MARK: - Two-factor prompt
 
-private struct TwoFactorSheet: ViewModifier {
-    @ObservedObject private var account = SideHubAccount.shared
+/// Shows the two-factor code screen on top of whatever is on screen (Apps, Settings, Setup),
+/// so a refresh started anywhere can always ask for the code.
+@MainActor
+final class SideHubTwoFactorPresenter {
+    static let shared = SideHubTwoFactorPresenter()
+    private var cancellable: AnyCancellable?
+    private weak var presented: UIViewController?
 
-    func body(content: Content) -> some View {
-        content.sheet(item: $account.twoFactor) { prompt in
-            TwoFactorView(prompt: prompt)
-                .interactiveDismissDisabled()
-        }
+    func start() {
+        guard cancellable == nil else { return }
+        cancellable = SideHubAccount.shared.$twoFactor
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] prompt in self?.update(prompt) }
+    }
+
+    private func update(_ prompt: SideHubAccount.TwoFactorPrompt?) {
+        presented?.dismiss(animated: true)
+        presented = nil
+        guard let prompt, let top = Self.topViewController() else { return }
+        let host = UIHostingController(rootView: TwoFactorView(prompt: prompt))
+        host.isModalInPresentation = true
+        top.present(host, animated: true)
+        presented = host
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first { $0.isKeyWindow }
+        var top = window?.rootViewController
+        while let next = top?.presentedViewController, !next.isBeingDismissed { top = next }
+        return top
     }
 }
 
 extension View {
-    func sideHubTwoFactorSheet() -> some View { modifier(TwoFactorSheet()) }
+    /// Kept for call sites; the shared presenter does the work.
+    func sideHubTwoFactorSheet() -> some View { self }
 }
 
 private struct TwoFactorView: View {

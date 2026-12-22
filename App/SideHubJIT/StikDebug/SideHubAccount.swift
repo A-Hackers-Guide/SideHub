@@ -111,6 +111,10 @@ public final class SideHubAccount: ObservableObject {
     }
 
     private func handleTwoFactor(_ request: TwoFactorRequest) async -> TwoFactorResponse {
+        guard interactive else {
+            log("Apple wants a two-factor code; skipped during background refresh (no code was sent)")
+            return .cancel
+        }
         switch request {
         case .selectDeliveryMethod(let preferred, let phones):
             log("Apple asked for two-factor verification (\(preferred.rawValue))")
@@ -137,8 +141,17 @@ public final class SideHubAccount: ObservableObject {
         return await withCheckedContinuation { continuation in
             twoFactorContinuation?.resume(returning: .cancel)
             twoFactorContinuation = continuation
-            twoFactor = TwoFactorPrompt(message: message, error: error,
-                                        phones: phones.map { PhoneOption(id: $0.id, number: $0.number) })
+            let prompt = TwoFactorPrompt(message: message, error: error,
+                                         phones: phones.map { PhoneOption(id: $0.id, number: $0.number) })
+            twoFactor = prompt
+            // Never wait forever if nobody answers.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 300_000_000_000)
+                if let self, self.twoFactor?.id == prompt.id {
+                    self.log("Two-factor code not entered within 5 minutes; cancelled")
+                    self.cancelTwoFactor()
+                }
+            }
         }
     }
 
@@ -151,6 +164,12 @@ public final class SideHubAccount: ObservableObject {
             stage = .failed("Enter your Apple ID and password.")
             return
         }
+        guard !refreshing else {
+            stage = .failed("SideHub is already talking to Apple. Try again in a moment.")
+            return
+        }
+        refreshing = true
+        defer { refreshing = false }
         interactive = true
         log("Signing in as \(Self.redact(appleID))")
         do {
@@ -274,10 +293,14 @@ public final class SideHubAccount: ObservableObject {
            session.isValid,
            let teamID {
             log("Reusing saved Apple session")
-            session.anisetteData = try await fetchAnisette(from: anisetteServers().first!)
-            let account = try await portal.fetchAccount(session: session)
-            let teams = try await portal.fetchTeams(for: account, session: session)
-            if let team = teams.first(where: { $0.identifier == teamID }) { return (session, team) }
+            do {
+                session.anisetteData = try await fetchAnisetteWithFailover()
+                let account = try await portal.fetchAccount(session: session)
+                let teams = try await portal.fetchTeams(for: account, session: session)
+                if let team = teams.first(where: { $0.identifier == teamID }) { return (session, team) }
+            } catch {
+                log("Saved session didn't work (\(Self.shortDescription(error))); signing in again")
+            }
         }
         guard let password = Vault.string(Keys.password) else {
             throw SideHubError("Your Apple sign-in expired. Open Settings ▸ Apple ID and sign in again.")
@@ -336,7 +359,14 @@ public final class SideHubAccount: ObservableObject {
         } catch {
             // Free teams allow only a couple of development certificates. Make room by revoking
             // older SideHub certificates only. Xcode's own certificate is never touched.
-            let ours = portalCerts.filter { ($0.metadata["machineName"] ?? "").hasPrefix("SideHub") }
+            let text = "\(error) \(error.localizedDescription)".lowercased()
+            guard text.contains("maximum number of certificates") || text.contains("pending certificate request") else {
+                throw error   // network trouble etc.: never revoke anything because of it
+            }
+            let inUse = UserDefaults.standard.string(forKey: Keys.certSerial)
+            let ours = portalCerts.filter {
+                ($0.metadata["machineName"] ?? "").hasPrefix("SideHub") && $0.serialNumberHex != inUse
+            }
             guard !ours.isEmpty else {
                 log("Could not create certificate: \(error.localizedDescription)")
                 throw SideHubError("Your Apple ID already has its development certificate (the one Xcode made on your Mac), and free accounts can't have another. On your Mac, choose SideHub Helper ▸ Send Signing Certificate to iPhone, then tap Refresh here.")
@@ -388,7 +418,9 @@ public final class SideHubAccount: ObservableObject {
         }
         stage = .working("Connecting to the iPhone…")
         SideHubJIT.connect()
-        for _ in 0..<40 {
+        // Background refresh has ~30 s in total, so wait less there.
+        for _ in 0..<(interactive ? 40 : 16) {
+            if Task.isCancelled { return false }
             try? await Task.sleep(nanoseconds: 500_000_000)
             if TunnelManager.shared.isConnected { return true }
         }
@@ -413,6 +445,14 @@ public final class SideHubAccount: ObservableObject {
     }
 
     // MARK: Anisette
+
+    private func fetchAnisetteWithFailover() async throws -> AnisetteData {
+        var lastError: Error?
+        for server in await anisetteServers().prefix(4) {
+            do { return try await fetchAnisette(from: server) } catch { lastError = error }
+        }
+        throw lastError ?? SideHubError("No sign-in data server answered.")
+    }
 
     private func anisetteServers() async -> [URL] {
         var servers: [URL] = []

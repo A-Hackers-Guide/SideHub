@@ -371,14 +371,17 @@ class LCAppModel: ObservableObject, Hashable {
                             continuation.resume(throwing: "Failed to obtain PID from LiveProcess")
                             return
                         }
+                        // The app is running now. JIT (on iOS 26+ a debugger that stays attached for the
+                        // whole session) carries on by itself; the launch itself is done.
+                        let script = self.jitLaunchScriptJs
+                        let delegate = self.delegate
+                        let name = self.appInfo.displayName() ?? ""
                         Task {
-                            if let scriptData = self.jitLaunchScriptJs, !scriptData.isEmpty {
-                                await self.delegate?.jitLaunch(withPID: pidNumber.intValue, withScript: scriptData, appName: self.appInfo.displayName())
-                            } else {
-                                await self.delegate?.jitLaunch(withPID: pidNumber.intValue, withScript: nil, appName: self.appInfo.displayName())
-                            }
-                            continuation.resume()
+                            await delegate?.jitLaunch(withPID: pidNumber.intValue,
+                                                      withScript: (script?.isEmpty ?? true) ? nil : script,
+                                                      appName: name)
                         }
+                        continuation.resume()
                     }
                 }
             } else {

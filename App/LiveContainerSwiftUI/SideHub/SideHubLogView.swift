@@ -3,6 +3,7 @@
 //  SideHub
 //
 
+import Combine
 import SwiftUI
 import SideHubJIT
 
@@ -22,12 +23,11 @@ struct SideHubLogView: View {
                 Color.clear.frame(height: 1).id("end")
             }
             .onAppear {
-                load()
-                DispatchQueue.main.async { proxy.scrollTo("end") }
+                load { proxy.scrollTo("end") }
             }
-            .onReceive(NotificationCenter.default.publisher(for: SideHubLog.didChange)) { _ in
-                load()
-                proxy.scrollTo("end")
+            .onReceive(NotificationCenter.default.publisher(for: SideHubLog.didChange)
+                        .debounce(for: .milliseconds(500), scheduler: RunLoop.main)) { _ in
+                load { proxy.scrollTo("end") }
             }
         }
         .navigationTitle("Log")
@@ -45,5 +45,15 @@ struct SideHubLogView: View {
         }
     }
 
-    private func load() { text = SideHubLog.read() }
+    /// Reads off the main thread and shows only the newest part, so a long log never stalls the UI.
+    private func load(then done: (() -> Void)? = nil) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let full = SideHubLog.read()
+            let tail = full.count > 150_000 ? "…older lines are in the shared file…\n" + full.suffix(150_000) : full
+            DispatchQueue.main.async {
+                text = String(tail)
+                done?()
+            }
+        }
+    }
 }
