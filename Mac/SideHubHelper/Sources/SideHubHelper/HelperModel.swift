@@ -21,6 +21,11 @@ final class HelperModel: ObservableObject {
 
     let projectRoot: URL
     private var timer: Timer?
+    private var sentPairing = Set<String>()
+    private var lastCertificateAttempt: Date? {
+        get { UserDefaults.standard.object(forKey: "lastCertificateAttempt") as? Date }
+        set { UserDefaults.standard.set(newValue, forKey: "lastCertificateAttempt") }
+    }
     private var lastReinstallAttempt: Date? {
         get { UserDefaults.standard.object(forKey: "lastReinstallAttempt") as? Date }
         set { UserDefaults.standard.set(newValue, forKey: "lastReinstallAttempt") }
@@ -94,10 +99,39 @@ final class HelperModel: ObservableObject {
                 status = s
             }
             lastMessage = "Checked \(device.name) over \(device.connectionText) at \(Date().formatted(date: .omitted, time: .shortened))"
+            await provisionIfNeeded(device: device, bundleID: bundleID)
             await checkExpiry(device: device)
         } catch {
             lastMessage = "Couldn't reach devices: \(error.localizedDescription)"
             log(lastMessage)
+        }
+    }
+
+    /// Hands SideHub what it can't get on its own: this Mac's pairing with the iPhone (for JIT and
+    /// installing profiles) and the Apple Development certificate (free accounts get only one).
+    private func provisionIfNeeded(device: PhoneDevice, bundleID: String) async {
+        guard let status else { return }
+        if !status.jitReady, !sentPairing.contains(device.udid) {
+            do {
+                try await DeviceControl.sendMacPairing(udid: device.udid, bundleID: bundleID, device: device)
+                sentPairing.insert(device.udid)
+                log("Sent this Mac's pairing to \(device.name)")
+            } catch {
+                log("Couldn't send pairing: \(error.localizedDescription)")
+            }
+        }
+        if !status.certificateReady, let teamID,
+           lastCertificateAttempt.map({ Date().timeIntervalSince($0) > 6 * 3600 }) ?? true {
+            lastCertificateAttempt = Date()
+            do {
+                NSApp.activate(ignoringOtherApps: true)
+                let export = try SigningCertificate.exportIdentity(teamID: teamID)
+                try await DeviceControl.sendSigningCertificate(export, bundleID: bundleID, device: device)
+                log("Sent signing certificate (\(export.name)) to \(device.name)")
+                notify("SideHub is set up", "Open SideHub on \(device.name) to finish.")
+            } catch {
+                log("Couldn't send certificate: \(error.localizedDescription)")
+            }
         }
     }
 
@@ -125,21 +159,15 @@ final class HelperModel: ObservableObject {
             lastMessage = "Connect your iPhone with SideHub installed first"
             return
         }
-        let panel = NSOpenPanel()
-        panel.title = "Choose a pairing file (made with iloader, or exported from StikDebug)"
-        panel.allowedContentTypes = [.propertyList, .data]
-        panel.allowsOtherFileTypes = true
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
         Task {
-            busy = "Sending pairing file…"
+            busy = "Sending pairing…"
             defer { busy = nil }
             do {
-                try await DeviceControl.sendPairingFile(url, bundleID: bundleID, device: device)
-                lastMessage = "Pairing file sent. Open SideHub to finish."
-                notify("Pairing file sent", "Open SideHub on \(device.name); it imports the file automatically.")
+                try await DeviceControl.sendMacPairing(udid: device.udid, bundleID: bundleID, device: device)
+                sentPairing.insert(device.udid)
+                lastMessage = "Pairing sent. Open SideHub to finish."
             } catch {
-                lastMessage = "Couldn't send pairing file: \(error.localizedDescription)"
+                lastMessage = "Couldn't send pairing: \(error.localizedDescription)"
             }
             log(lastMessage)
         }

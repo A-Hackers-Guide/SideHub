@@ -36,9 +36,7 @@ enum SigningCertificate {
             guard SecIdentityCopyCertificate(identity, &cert) == errSecSuccess, let cert else { continue }
             let name = (SecCertificateCopySubjectSummary(cert) as String?) ?? ""
             guard name.hasPrefix("Apple Development") else { continue }
-            let values = SecCertificateCopyValues(cert, [kSecOIDOrganizationalUnitName] as CFArray, nil) as? [String: Any]
-            let ou = ((values?[kSecOIDOrganizationalUnitName as String] as? [String: Any])?[kSecPropertyKeyValue as String] as? [String])?.first
-            guard ou == teamID else { continue }
+            guard organizationalUnit(cert) == teamID else { continue }
             let notAfter = notAfterDate(cert) ?? .distantPast
             guard notAfter > Date() else { continue }
             if best == nil || notAfter > best!.2 { best = (identity, name, notAfter) }
@@ -57,6 +55,16 @@ enum SigningCertificate {
             throw HelperError("macOS didn't allow exporting the certificate (\(SecCopyErrorMessageString(status, nil) as String? ?? "\(status)")). Click Allow when asked.")
         }
         return Export(p12: data as Data, password: password, name: name)
+    }
+
+    private static func organizationalUnit(_ cert: SecCertificate) -> String? {
+        let values = SecCertificateCopyValues(cert, [kSecOIDX509V1SubjectName] as CFArray, nil) as? [String: Any]
+        guard let subject = values?[kSecOIDX509V1SubjectName as String] as? [String: Any],
+              let parts = subject[kSecPropertyKeyValue as String] as? [[String: Any]] else { return nil }
+        for part in parts where (part[kSecPropertyKeyLabel as String] as? String) == (kSecOIDOrganizationalUnitName as String) {
+            return part[kSecPropertyKeyValue as String] as? String
+        }
+        return nil
     }
 
     private static func notAfterDate(_ cert: SecCertificate) -> Date? {

@@ -43,7 +43,7 @@ struct HelperMenu: View {
         Button("Check Now") { Task { await model.tick() } }
             .keyboardShortcut("r")
             .disabled(model.busy != nil)
-        Button("Send Pairing File to iPhone…") { model.sendPairingFile() }
+        Button("Send Pairing to iPhone") { model.sendPairingFile() }
         Button("Send Signing Certificate to iPhone") { model.sendSigningCertificate() }
             .disabled(model.busy != nil || !model.hubInstalled)
         Button(model.hubInstalled ? "Reinstall SideHub Now (keeps apps & saves)" : "Install SideHub on iPhone") {
