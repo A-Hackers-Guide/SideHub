@@ -11,7 +11,7 @@ import Foundation
 
 public enum SideHubLog {
     public static let enabledKey = "SHLoggingEnabled"
-    private static let queue = DispatchQueue(label: "sidehub.log")
+    private static let queue = DispatchQueue(label: "sidehub.log", qos: .utility)
     private static let maxBytes = 2 * 1024 * 1024
 
     public static var isEnabled: Bool {

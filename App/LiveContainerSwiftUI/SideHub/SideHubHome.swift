@@ -46,10 +46,11 @@ struct SideHubStatusCard: View {
                     SideHubJIT.connect(reconnect: true)
                     status.refresh()
                 } label: {
-                    Label("Reconnect", systemImage: "antenna.radiowaves.left.and.right")
+                    Label(status.jit.isConnecting ? "Connecting…" : "Reconnect", systemImage: "antenna.radiowaves.left.and.right")
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.bordered)
+                .disabled(status.jit.isConnecting)
                 .disabled(!SideHubJIT.hasPairingFile)
 
             }

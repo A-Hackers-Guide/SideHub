@@ -19,6 +19,7 @@ public enum SideHubJIT {
         case ready
 
         public var isReady: Bool { self == .ready }
+        public var isConnecting: Bool { self == .connecting || self == .preparing }
 
         public var title: String {
             switch self {
@@ -127,7 +128,7 @@ public enum SideHubJIT {
                                  log: (@Sendable (String) -> Void)? = nil) async throws {
         let script = script ?? appName.flatMap(bundledScript(forAppNamed:))
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            DispatchQueue.global(qos: .userInitiated).async {
+            DispatchQueue.global(qos: .userInteractive).async {
                 log?("Enabling JIT for PID \(pid)…")
                 let outcome = JITExecution.run(
                     bundleID: bundleID,

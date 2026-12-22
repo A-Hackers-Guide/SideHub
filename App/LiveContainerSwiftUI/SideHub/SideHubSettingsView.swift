@@ -121,8 +121,14 @@ struct SideHubSettingsView: View {
                 SideHubLog.log("jit", "Reconnect requested")
                 SideHubJIT.connect(reconnect: true)
                 status.refresh()
-            } label: { Label("Reconnect", systemImage: "antenna.radiowaves.left.and.right") }
-                .disabled(!SideHubJIT.hasPairingFile)
+            } label: {
+                if status.jit.isConnecting {
+                    Label { Text("Connecting…") } icon: { ProgressView() }
+                } else {
+                    Label("Reconnect", systemImage: "antenna.radiowaves.left.and.right")
+                }
+            }
+                .disabled(!SideHubJIT.hasPairingFile || status.jit.isConnecting)
             SideHubPairingControls()
             Button { pickingPairingFile = true } label: { Label("Choose Pairing File…", systemImage: "doc.badge.plus") }
             if SideHubJIT.hasPairingFile {

@@ -39,7 +39,7 @@ const legacyCommands = {
 //const LOG_NONE = 0;
 const LOG_INFO = 1;
 const LOG_VERBOSE = 2;
-let logLevel = LOG_VERBOSE;
+let logLevel = LOG_INFO;  // SideHub: per-breakpoint logging slows games down
 function log_verbose(msg) {
     if (logLevel >= LOG_VERBOSE) {
         log(msg);
@@ -53,13 +53,13 @@ let continuesWithSignal = true;
 let pid = get_pid();
 let attachResponse = send_command(`vAttach;${pid.toString(16)}`);
 
-log(`pid = ${pid}`);
-log(`attach_response = ${attachResponse}`);
+log_verbose(`pid = ${pid}`);
+log_verbose(`attach_response = ${attachResponse}`);
     
 let totalBreakpoints = 0;
 while (!detached) {
     totalBreakpoints++;
-    log(`Handling signal ${totalBreakpoints}`);
+    log_verbose(`Handling signal ${totalBreakpoints}`);
     
     let brkResponse = send_command(`c`);
     log_verbose(`brkResponse = ${brkResponse}`);
@@ -79,7 +79,7 @@ while (!detached) {
     x16 = littleEndianHexStringToNumber(x16);
     
     let instructionResponse = send_command(`m${pc.toString(16)},4`);
-    log(`instruction at pc: ${instructionResponse}`);
+    log_verbose(`instruction at pc: ${instructionResponse}`);
     let instrU32 = littleEndianHexToU32(instructionResponse);
     
     // check if this is a brk
@@ -92,14 +92,14 @@ while (!detached) {
                 log(`Failed to extract signal number: ${signum}`);
                 continue;
             }
-            log(`Continuing with signal 0x${signum}`);
+            log_verbose(`Continuing with signal 0x${signum}`);
             send_command(`vCont;S${signum}:${tid}`);
         }
         continue;
     }
     
     let brkImmediate = extractBrkImmediate(instrU32);
-    log(`BRK immediate: 0x${brkImmediate.toString(16)} (${brkImmediate})`);
+    log_verbose(`BRK immediate: 0x${brkImmediate.toString(16)} (${brkImmediate})`);
     if (legacyCommands[brkImmediate] != undefined) {
         // when we find a valid brk immediate command, parse x0 and x1
         tmpMatch = /00:(?<reg>[0-9a-f]{16});/.exec(brkResponse);
@@ -116,7 +116,7 @@ while (!detached) {
         // jump over brk
         let pcPlus4 = numberToLittleEndianHexString(pc + 4n);
         let pcPlus4Response = send_command(`P20=${pcPlus4};thread:${tid};`);
-        log(`pcPlus4Response = ${pcPlus4Response}`);
+        log_verbose(`pcPlus4Response = ${pcPlus4Response}`);
         
         // dispatch brk-immediate command
         const command = legacyCommands[brkImmediate];
@@ -136,7 +136,7 @@ function JIT26Detach() {
 // brk 0x68
 function JIT26NewBreakpoints(brkResponse) {
     let instructionResponse = send_command(`m${pc.toString(16)},4`);
-    log(`instruction at pc: ${instructionResponse}`);
+    log_verbose(`instruction at pc: ${instructionResponse}`);
     let instrU32 = littleEndianHexToU32(instructionResponse);
     let brkImmediate = extractBrkImmediate(instrU32);
     
@@ -160,7 +160,7 @@ function JIT26HandleBrk0x69(brkResponse) {
     // if you wish to keep using this, you can set your own handler like `legacyCommands[0x69] = yourHandler;` using BreakSendJITScript
     log(`Error: It seems you are using legacy breakpoint 0x69. Please set your legacy handler using \`legacyCommands[0x69] = yourHandler;\` or migrate to universal jitcalls to use this script. The function will now return 0xE0000069.`);
     let putX0Response = send_command(`P0=E0000069;thread:${tid};`);
-    log(`putX0Response = ${putX0Response}`);
+    log_verbose(`putX0Response = ${putX0Response}`);
 }
 
 // brk 0xf00d
@@ -171,13 +171,13 @@ function JIT26HandleBrk0xf00d(brkResponse) {
         log(`Unknown command ${x16.toString(16)}`);
         return;
     }
-    log(`Invoking command ${x16.toString(16)}`);
+    log_verbose(`Invoking command ${x16.toString(16)}`);
     command(brkResponse);
 }
 
 function JIT26PrepareRegion(brkResponse) {
     let instructionResponse = send_command(`m${pc.toString(16)},4`);
-    log(`instruction at pc: ${instructionResponse}`);
+    log_verbose(`instruction at pc: ${instructionResponse}`);
     let instrU32 = littleEndianHexToU32(instructionResponse);
     let brkImmediate = extractBrkImmediate(instrU32);
     
@@ -200,10 +200,10 @@ function JIT26PrepareRegion(brkResponse) {
     }
 
     let prepareJITPageResponse = prepare_memory_region(jitPageAddress, x1);
-    log(`prepareJITPageResponse = ${prepareJITPageResponse}`);
+    log_verbose(`prepareJITPageResponse = ${prepareJITPageResponse}`);
 
     let putX0Response = send_command(`P0=${numberToLittleEndianHexString(jitPageAddress)};thread:${tid};`);
-    log(`putX0Response = ${putX0Response}`);
+    log_verbose(`putX0Response = ${putX0Response}`);
 }
 
 // utilities
@@ -278,7 +278,7 @@ commands[3] = wowBreakPoint;
 
 function wowBreakPoint(brekpoint) {
     let instructionResponse = send_command(`m${pc.toString(16)},4`);
-    log(`instruction at pc: ${instructionResponse}`);
+    log_verbose(`instruction at pc: ${instructionResponse}`);
     let instrU32 = littleEndianHexToU32(instructionResponse);
     let brkImmediate = extractBrkImmediate(instrU32);
     
@@ -288,9 +288,9 @@ function wowBreakPoint(brekpoint) {
 
     let jitPageAddress = x0;
     let prepareJITPageResponse = prepare_memory_region(jitPageAddress, x1);
-    log(`prepareJITPageResponse = ${prepareJITPageResponse}`);
+    log_verbose(`prepareJITPageResponse = ${prepareJITPageResponse}`);
 
     let putX0Response = send_command(`P0=${numberToLittleEndianHexString(jitPageAddress)};thread:${tid};`);
-    log(`putX0Response = ${putX0Response}`);
+    log_verbose(`putX0Response = ${putX0Response}`);
 }
 */

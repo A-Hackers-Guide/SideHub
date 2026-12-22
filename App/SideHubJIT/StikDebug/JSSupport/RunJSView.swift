@@ -16,6 +16,22 @@ final class RunJSViewModel: ObservableObject, Identifiable, @unchecked Sendable 
     let id = UUID()
     var context: JSContext?
     @Published var logs: [String] = []
+    static let maxLogLines = 300
+    private var pendingLogs: [String] = []
+    private var logFlushScheduled = false
+    private let pendingLogLock = NSLock()
+
+    private func flushPendingLogs() {
+        pendingLogLock.lock()
+        let batch = pendingLogs
+        pendingLogs.removeAll(keepingCapacity: true)
+        logFlushScheduled = false
+        pendingLogLock.unlock()
+        guard !batch.isEmpty else { return }
+        var updated = logs + batch
+        if updated.count > Self.maxLogLines { updated.removeFirst(updated.count - Self.maxLogLines) }
+        logs = updated
+    }
     @Published var scriptName: String = "Script"
     private let interruptionLock = NSLock()
     private var executionInterrupted = false
@@ -107,8 +123,17 @@ final class RunJSViewModel: ObservableObject, Identifiable, @unchecked Sendable 
                     onOutput(preview)
                 }
             }
-            DispatchQueue.main.async {
-                self.logs.append(logStr)
+            // JIT scripts log several lines per breakpoint for the whole game session. Batch them,
+            // keep only the latest few hundred, and touch the main thread at most twice a second,
+            // since the main thread also hosts the running app's window.
+            self.pendingLogLock.lock()
+            self.pendingLogs.append(logStr)
+            if self.pendingLogs.count > Self.maxLogLines { self.pendingLogs.removeFirst(self.pendingLogs.count - Self.maxLogLines) }
+            let shouldSchedule = !self.logFlushScheduled
+            self.logFlushScheduled = true
+            self.pendingLogLock.unlock()
+            if shouldSchedule {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.flushPendingLogs() }
             }
         }
         
@@ -140,6 +165,19 @@ final class RunJSViewModel: ObservableObject, Identifiable, @unchecked Sendable 
         context?.setObject(takeScreenshotFunction, forKeyedSubscript: "take_screenshot" as NSString)
         context?.setObject(logFunction, forKeyedSubscript: "log" as NSString)
         
+        // SideHub: drop the per-breakpoint chatter every JIT script prints; it runs hundreds of times
+        // a second while a game plays. Errors and one-off messages still get through.
+        context?.evaluateScript("""
+        (function () {
+            const original = log;
+            const noisy = /^(Handling (signal|breakpoint)|brkResponse|tid =|instruction at pc|BRK immediate|pcPlus4Response|putX0Response|Invoking command|Continuing with signal|Allocated JIT page|prepareJITPageResponse|Skipping breakpoint: brk immediate was not)/;
+            log = function (...args) {
+                const message = args.join(" ");
+                if (noisy.test(message)) return;
+                original(message);
+            };
+        })();
+        """)
         let result = checkForInterruption() ? nil : context?.evaluateScript(scriptContent)
         let exception = context?.exception?.debugDescription
         let succeeded = context != nil && exception == nil
