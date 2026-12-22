@@ -148,6 +148,21 @@ public struct DownloadAlertModifier: ViewModifier {
 }
 
 class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
+    static func friendlyMessage(_ code: Int) -> String {
+        switch code {
+        case 401, 403:
+            return "The website refused the download (HTTP \(code)). This link needs a login or has expired. Use a direct, public .ipa link, or download the .ipa in Safari and open it with SideHub (Share ▸ SideHub, or tap + ▸ choose file)."
+        case 404:
+            return "Nothing was found at this link (HTTP 404). Check the URL or get a fresh link from the app's source."
+        case 429:
+            return "The website is limiting downloads right now (HTTP 429). Wait a minute and try again."
+        case 500...599:
+            return "The website had a problem (HTTP \(code)). Try again later."
+        default:
+            return "Download failed (HTTP \(code))."
+        }
+    }
+
     let progressCallback: (Float, Int64, Int64) -> Void
     let completeCallback: (URL?, Error?) -> Void
 
@@ -170,7 +185,7 @@ class DownloadDelegate: NSObject, URLSessionDownloadDelegate {
             if (200...299).contains(statusCode) {
                 completeCallback(location, nil)
             } else {
-                completeCallback(location, NSError(domain: "", code: statusCode, userInfo: [NSLocalizedDescriptionKey: "HTTP Error: \(statusCode)"]))
+                completeCallback(location, NSError(domain: "", code: statusCode, userInfo: [NSLocalizedDescriptionKey: DownloadDelegate.friendlyMessage(statusCode)]))
             }
         } else {
             completeCallback(location, NSError(domain: "", code: -1, userInfo: [NSLocalizedDescriptionKey: "Invalid response"]))
