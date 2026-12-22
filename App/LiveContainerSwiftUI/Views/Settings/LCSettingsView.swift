@@ -18,9 +18,11 @@ enum JITEnablerType : Int, CaseIterable, Identifiable {
     case SideStore = 4
     case StosDebug = 5
     case StosDebugLC = 6
+    case BuiltIn = 100
     
     var displayName: String {
         switch self {
+        case .BuiltIn: "Built-in (SideHub)"
         case .StikJIT: "StikDebug"
         case .StikJITLC: "StikDebug (Another LiveContainer/Multitask)"
         case .StosDebug: "StosDebug"
@@ -56,7 +58,7 @@ struct LCSettingsView: View {
     
     @AppStorage("LCSideJITServerAddress", store: LCUtils.appGroupUserDefault) var sideJITServerAddress : String = ""
     @AppStorage("LCDeviceUDID", store: LCUtils.appGroupUserDefault) var deviceUDID: String = ""
-    @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) var JITEnabler: JITEnablerType = .SideJITServer
+    @AppStorage("LCJITEnablerType", store: LCUtils.appGroupUserDefault) var JITEnabler: JITEnablerType = .BuiltIn
     
     @State var store : Store = .Unknown
     
@@ -82,6 +84,7 @@ struct LCSettingsView: View {
     var body: some View {
         NavigationView {
             Form {
+                SideHubSettingsSection()
                 if sharedModel.multiLCStatus != 2 {
                     Section{
                         if !certificateDataFound {

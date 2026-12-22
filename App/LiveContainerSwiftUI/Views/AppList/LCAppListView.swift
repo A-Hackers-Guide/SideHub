@@ -82,6 +82,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("darkModeIcon", store: LCUtils.appGroupUserDefault) private var darkModeIcon = false
     
     @State private var isViewAppeared = false
+    @AppStorage("SHSimpleGrid") private var simpleGrid = true
+    @AppStorage("SHJITByDefault") private var jitByDefault = true
+    @AppStorage("SHSetupComplete") private var setupComplete = false
+    @State private var showSideHubSetup = false
     
     @ObservedObject var searchContext: SearchContext = SearchContext()
     var sortedApps: [LCAppModel] {
@@ -131,14 +135,30 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 })
                 .hidden()
                 
-                LazyVStack {
-                    ForEach(filteredApps, id: \.self) { app in
-                        LCAppBanner(appModel: app, delegate: self)
+                if simpleGrid {
+                    VStack(spacing: 18) {
+                        SideHubStatusCard(showSetup: $showSideHubSetup)
+                        if filteredApps.isEmpty && searchContext.debouncedQuery.isEmpty {
+                            sideHubEmptyState
+                        } else {
+                            SideHubAppGrid(apps: filteredApps,
+                                           onLaunch: { app in await sideHubLaunch(app) },
+                                           onSettings: { app in openNavigationView(view: AnyView(LCAppSettingsView(model: app))) },
+                                           onError: { message in errorInfo = message; errorShow = true })
+                        }
                     }
-                    .transition(.scale)
+                    .padding()
+                    .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
+                } else {
+                    LazyVStack {
+                        ForEach(filteredApps, id: \.self) { app in
+                            LCAppBanner(appModel: app, delegate: self)
+                        }
+                        .transition(.scale)
+                    }
+                    .padding()
+                    .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
                 }
-                .padding()
-                .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredApps)
 
                 VStack {
                     if LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding") {
@@ -279,6 +299,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                 Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
                             }
                         }
+                        Divider()
+                        Toggle(isOn: $simpleGrid) {
+                            Label("Simple grid", systemImage: "square.grid.3x3")
+                        }
                     } label: {
                         Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
                     }
@@ -389,6 +413,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         .fullScreenCover(isPresented: $safariViewOpened) {
             SafariView(url: $safariViewURL)
         }
+        .fullScreenCover(isPresented: $showSideHubSetup) {
+            SideHubSetupView()
+        }
         .sheet(isPresented: $helpPresent) {
             LCHelpView(isPresent: $helpPresent)
         }
@@ -488,6 +515,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         for app in sharedModel.apps {
             app.delegate = self
         }
+        applySideHubJITDefault()
+        SideHubStatus.shared.start()
+        if !setupComplete { showSideHubSetup = true }
         for app in sharedModel.hiddenApps {
             app.delegate = self
         }
@@ -495,6 +525,57 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
     
     
+    // MARK: SideHub
+
+    /// New apps launch with JIT unless the user turned it off for that app.
+    func applySideHubJITDefault() {
+        guard jitByDefault else { return }
+        var decided = Set(UserDefaults.standard.stringArray(forKey: "SHJITDecidedApps") ?? [])
+        for app in sharedModel.apps {
+            guard let key = app.appInfo.relativeBundlePath, !decided.contains(key) else { continue }
+            app.uiIsJITNeeded = true
+            decided.insert(key)
+        }
+        UserDefaults.standard.set(Array(decided), forKey: "SHJITDecidedApps")
+    }
+
+    func sideHubLaunch(_ app: LCAppModel) async {
+        if app.appInfo.isLocked && !sharedModel.isHiddenAppUnlocked {
+            do {
+                if !(try await LCUtils.authenticateUser()) { return }
+            } catch {
+                errorInfo = error.localizedDescription
+                errorShow = true
+                return
+            }
+        }
+        do {
+            try await app.runApp()
+        } catch {
+            errorInfo = error.localizedDescription
+            errorShow = true
+        }
+    }
+
+    var sideHubEmptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "square.dashed.inset.filled")
+                .font(.system(size: 48))
+                .foregroundStyle(.secondary)
+            Text("No apps yet").font(.title3.bold())
+            Text("Tap + to add an .ipa, or browse Sources.")
+                .foregroundStyle(.secondary)
+            Button {
+                choosingIPA = true
+            } label: {
+                Label("Add an app", systemImage: "plus")
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 40)
+    }
+
     func openWebView(urlString: String) async {
         guard var urlToOpen = URLComponents(string: urlString), urlToOpen.url != nil else {
             errorInfo = "lc.appList.urlInvalidError".loc
@@ -1080,6 +1161,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
     
     func jitLaunch(withPID pid: Int, withScript script: String? = nil, appName: String) async {
+        if JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) == .BuiltIn {
+            await SideHubJITBridge.enableJIT(pid: pid, script: script, appName: appName) { message in
+                errorInfo = message
+                errorShow = true
+            }
+            return
+        }
         await MainActor.run {
             let encodedData = script?.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed)
                 

@@ -221,6 +221,10 @@ class LCAppModel: ObservableObject, Hashable {
         hasher.combine(ObjectIdentifier(self))
     }
     
+    private func bundleIdIsBuiltInSideStore(_ override: String?) -> Bool {
+        override == "builtinSideStore"
+    }
+
     // You should let LCAppModel.runApp to decide whether to run in multitask mode, but you may override the multitask parameter if necessary
     func runApp(multitask: Bool? = nil, containerFolderName : String? = nil, bundleIdOverride : String? = nil, urlStr : String? = nil, forceJIT: Bool? = nil) async throws{
         if isAppRunning {
@@ -245,7 +249,11 @@ class LCAppModel: ObservableObject, Hashable {
         let currentDataFolder = containerFolderName ?? uiSelectedContainer?.folderName
         
         let classicMode = appInfo.defaultClassicMode
-        let multitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
+        var multitask = classicMode == 0 ? (multitask ?? shouldLaunchInMultitaskMode) : false
+        if SideHubJITBridge.isBuiltInEnabler, classicMode == 0, !bundleIdIsBuiltInSideStore(bundleIdOverride),
+           (forceJIT ?? (appInfo.isJITNeeded || appInfo.is32bit)) {
+            multitask = true
+        }
         
         if MultitaskManager.isMultitasking() || multitask,
            let currentDataFolder {

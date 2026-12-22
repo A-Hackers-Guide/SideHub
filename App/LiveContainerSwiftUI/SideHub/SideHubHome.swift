@@ -1,0 +1,165 @@
+//
+//  SideHubHome.swift
+//  SideHub
+//
+//  The simple home screen: a status card and a grid of apps. Tap to launch (with JIT when
+//  it's on for that app); long-press for options.
+//
+
+import SwiftUI
+import UniformTypeIdentifiers
+import SideHubJIT
+
+struct SideHubStatusCard: View {
+    @ObservedObject var status = SideHubStatus.shared
+    @Binding var showSetup: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                pill(icon: "signature", text: status.expiryText,
+                     color: status.expiry == nil ? .secondary : (status.expiryIsUrgent ? .orange : .green))
+                pill(icon: status.jit.isReady ? "bolt.fill" : "bolt.slash", text: status.jit.title,
+                     color: status.jit.isReady ? .green : (status.jit == .noPairingFile ? .secondary : .orange))
+            }
+            HStack(spacing: 10) {
+                Button {
+                    LCUtils.openSideStore()
+                } label: {
+                    Label("Refresh", systemImage: "arrow.clockwise")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(!status.hasBuiltInSideStore)
+
+                Button {
+                    SideHubJIT.connect(reconnect: true)
+                    status.refresh()
+                } label: {
+                    Label("Reconnect", systemImage: "antenna.radiowaves.left.and.right")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .disabled(!SideHubJIT.hasPairingFile)
+
+                Button { showSetup = true } label: {
+                    Image(systemName: "checklist")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("Setup")
+            }
+            if let result = status.lastJITResult {
+                Text(result).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemBackground)))
+    }
+
+    private func pill(icon: String, text: String, color: Color) -> some View {
+        Label(text, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(color)
+            .lineLimit(1)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .background(Capsule().fill(color.opacity(0.12)))
+    }
+}
+
+struct SideHubAppGrid: View {
+    let apps: [LCAppModel]
+    var onLaunch: (LCAppModel) async -> Void
+    var onSettings: (LCAppModel) -> Void
+    var onError: (String) -> Void
+
+    @State private var restoreTarget: LCAppModel?
+    @State private var pickingRestore = false
+
+    private let columns = [GridItem(.adaptive(minimum: 78, maximum: 100), spacing: 18)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, spacing: 22) {
+            ForEach(apps, id: \.self) { app in
+                SideHubAppTile(model: app)
+                    .onTapGesture { Task { await onLaunch(app) } }
+                    .contextMenu { menu(for: app) }
+            }
+        }
+        .fileImporter(isPresented: $pickingRestore, allowedContentTypes: [.zip]) { result in
+            guard case .success(let url) = result, let target = restoreTarget else { return }
+            do { try SideHubBackup.restore(backup: url, into: target) }
+            catch { onError(error.localizedDescription) }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(for app: LCAppModel) -> some View {
+        Button { Task { await onLaunch(app) } } label: { Label("Open", systemImage: "play.fill") }
+        Toggle(isOn: Binding(get: { app.uiIsJITNeeded }, set: { app.uiIsJITNeeded = $0 })) {
+            Label("Launch with JIT", systemImage: "bolt.fill")
+        }
+        Button {
+            UIPasteboard.general.string = SideHubAppGrid.launchURL(for: app)
+        } label: { Label("Copy Home Screen link", systemImage: "plus.app") }
+        Divider()
+        Button {
+            do { SideHubBackup.share(try SideHubBackup.makeBackup(for: app)) }
+            catch { onError(error.localizedDescription) }
+        } label: { Label("Back up saves", systemImage: "externaldrive.badge.plus") }
+        Button {
+            restoreTarget = app
+            pickingRestore = true
+        } label: { Label("Restore saves…", systemImage: "externaldrive.badge.timemachine") }
+        Divider()
+        Button { onSettings(app) } label: { Label("App settings", systemImage: "gearshape") }
+    }
+
+    /// Opening this URL (e.g. from a Shortcuts "Open URL" home-screen icon) launches the app through
+    /// SideHub, so per-app JIT applies on every launch.
+    static func launchURL(for app: LCAppModel) -> String {
+        let scheme = LCUtils.appUrlScheme() ?? "livecontainer"
+        var s = "\(scheme)://livecontainer-launch?bundle-name=\(app.appInfo.relativeBundlePath ?? "")"
+        if let folder = app.uiSelectedContainer?.folderName { s += "&container-folder-name=\(folder)" }
+        return s
+    }
+}
+
+private struct SideHubAppTile: View {
+    @ObservedObject var model: LCAppModel
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        VStack(spacing: 6) {
+            ZStack(alignment: .topTrailing) {
+                Image(uiImage: model.appInfo.iconIsDarkIcon(scheme == .dark))
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(.black.opacity(0.08)))
+                    .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
+                    .opacity(model.isAppRunning || model.isSigningInProgress ? 0.5 : 1)
+                if model.uiIsJITNeeded {
+                    Image(systemName: "bolt.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(.white, Color.orange)
+                        .font(.system(size: 18))
+                        .offset(x: 6, y: -6)
+                }
+                if model.isSigningInProgress {
+                    ProgressView(value: model.signProgress)
+                        .progressViewStyle(.circular)
+                        .frame(width: 64, height: 64)
+                }
+            }
+            Text(model.appInfo.displayName())
+                .font(.caption)
+                .lineLimit(1)
+                .frame(maxWidth: 84)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+}

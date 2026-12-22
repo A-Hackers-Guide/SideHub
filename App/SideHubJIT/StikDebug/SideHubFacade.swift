@@ -1,0 +1,128 @@
+//
+//  SideHubFacade.swift
+//  SideHubJIT
+//
+//  The public surface SideHub uses. Everything behind it is StikDebug's engine, unchanged
+//  apart from loading its bundled scripts from this package.
+//
+
+import Foundation
+import Combine
+
+public enum SideHubJIT {
+
+    public enum Status: Equatable, Sendable {
+        case noPairingFile
+        case disconnected(String?)      // optional reason from the last attempt
+        case connecting
+        case preparing                  // tunnel up, mounting the Developer Disk Image
+        case ready
+
+        public var isReady: Bool { self == .ready }
+
+        public var title: String {
+            switch self {
+            case .noPairingFile: return "Pairing file needed"
+            case .disconnected: return "Not connected"
+            case .connecting: return "Connecting…"
+            case .preparing: return "Preparing device…"
+            case .ready: return "JIT ready"
+            }
+        }
+    }
+
+    /// Call once at launch.
+    @MainActor public static func bootstrap() {
+        guard !didBootstrap else { return }
+        didBootstrap = true
+        IdeviceLogFileManager.shared.prepareForLogging()
+        UserDefaults.standard.register(defaults: [
+            UserDefaults.Keys.txmOverride: false,
+            UserDefaults.Keys.confirmExternalJITRequests: false,
+        ])
+    }
+    @MainActor private static var didBootstrap = false
+
+    // MARK: Pairing file
+
+    public static var hasPairingFile: Bool {
+        FileManager.default.fileExists(atPath: PairingFileStore.prepareURL().path)
+    }
+
+    /// Accepts a .plist / .mobiledevicepairing from the file picker, Files, AirDrop or the Mac helper.
+    public static func importPairingFile(from url: URL) throws {
+        try PairingFileStore.importFromPicker(url)
+    }
+
+    public static func removePairingFile() throws {
+        try PairingFileStore.remove()
+    }
+
+    // MARK: Connection
+
+    /// Starts (or restarts) the loopback tunnel and Developer Disk Image mount. Safe to call often.
+    @MainActor public static func connect(reconnect: Bool = false) {
+        guard hasPairingFile else { return }
+        startTunnelInBackground(showErrorUI: false, reconnect: reconnect)
+    }
+
+    @MainActor public static var status: Status {
+        guard hasPairingFile else { return .noPairingFile }
+        let tunnel = TunnelManager.shared
+        if MountingProgress.shared.coolisMounted { return .ready }
+        if tunnel.isConnected { return .preparing }
+        if tunnel.isStarting || tunnel.isRetrying { return .connecting }
+        return .disconnected(tunnel.lastError?.localizedDescription)
+    }
+
+    /// Fires whenever the connection status may have changed.
+    @MainActor public static var statusChanges: AnyPublisher<Void, Never> {
+        Publishers.Merge(
+            TunnelManager.shared.objectWillChange.map { _ in () },
+            MountingProgress.shared.objectWillChange.map { _ in () }
+        )
+        .receive(on: DispatchQueue.main)
+        .eraseToAnyPublisher()
+    }
+
+    /// iOS 26+ devices with Apple's Trusted Execution Monitor only grant JIT to apps that
+    /// cooperate through a StikDebug script.
+    public static var deviceNeedsJITScripts: Bool { ProcessInfo.processInfo.hasTXM }
+
+    // MARK: JIT
+
+    /// The script StikDebug ships for a known app (emulators etc.), if any.
+    public static func bundledScript(forAppNamed name: String) -> Data? {
+        guard let resource = ScriptStore.autoScriptResource(for: name),
+              let url = Bundle.module.url(forResource: resource.resourceName, withExtension: "js", subdirectory: "Scripts")
+        else { return nil }
+        return try? Data(contentsOf: url)
+    }
+
+    /// Attaches the debugger to `pid`, enables JIT (running `script` on TXM devices) and detaches.
+    /// Waits up to ~20 s for the tunnel and disk image if they are still coming up.
+    public static func enableJIT(pid: Int, bundleID: String?, appName: String?, script: Data?,
+                                 log: (@Sendable (String) -> Void)? = nil) async throws {
+        let script = script ?? appName.flatMap(bundledScript(forAppNamed:))
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                log?("Enabling JIT for PID \(pid)…")
+                let outcome = JITExecution.run(
+                    bundleID: bundleID,
+                    pid: pid,
+                    scriptData: script,
+                    scriptName: appName,
+                    usesBackgroundRuntime: false,
+                    onScriptReady: { _ in log?("Running JIT script…") }
+                )
+                if let error = outcome.error {
+                    log?("JIT failed: \(error.localizedDescription)")
+                    continuation.resume(throwing: error)
+                } else {
+                    log?("JIT enabled")
+                    continuation.resume()
+                }
+            }
+        }
+    }
+}

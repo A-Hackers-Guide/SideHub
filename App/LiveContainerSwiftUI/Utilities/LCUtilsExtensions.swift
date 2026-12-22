@@ -220,6 +220,11 @@ extension LCUtils {
             return false
         }
         
+        if jitEnabler == .BuiltIn {
+            // Built-in JIT attaches to the app's own process; Classic mode relaunches the hub instead.
+            onServerMessage?("Built-in JIT can't be used with Classic mode. Turn Classic mode off in this app's settings.")
+            return false
+        }
         if(jitEnabler == .SideJITServer){
             guard
                   let sideJITServerAddress = groupUserDefaults.string(forKey: "LCSideJITServerAddress"),

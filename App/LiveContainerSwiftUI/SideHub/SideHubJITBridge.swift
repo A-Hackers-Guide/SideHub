@@ -1,0 +1,53 @@
+//
+//  SideHubJITBridge.swift
+//  SideHub
+//
+//  Connects LiveContainer's launch flow to the built-in StikDebug engine (SideHubJIT package).
+//
+
+import Foundation
+import SideHubJIT
+
+enum SideHubJITBridge {
+    static let builtInRawValue = JITEnablerType.BuiltIn.rawValue
+
+    static var isBuiltInEnabler: Bool {
+        JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) == .BuiltIn
+    }
+
+    /// First launch: make the built-in engine the JIT enabler (users can still pick another one in Settings).
+    static func registerDefaults() {
+        let defaults = LCUtils.appGroupUserDefault
+        if defaults.object(forKey: "LCJITEnablerType") == nil || !defaults.bool(forKey: "SHDidSetDefaultJITEnabler") {
+            defaults.set(builtInRawValue, forKey: "LCJITEnablerType")
+            defaults.set(true, forKey: "SHDidSetDefaultJITEnabler")
+        }
+    }
+
+    /// Called with the PID of an app LiveContainer just started in its own process.
+    /// `script` is LiveContainer's per-app JIT script (base64), if the user set one.
+    static func enableJIT(pid: Int, script: String?, appName: String,
+                          onError: @MainActor (String) -> Void) async {
+        let scriptData = script.flatMap { Data(base64Encoded: $0) }
+        let status = await MainActor.run { () -> SideHubJIT.Status in
+            SideHubJIT.connect()
+            return SideHubJIT.status
+        }
+        if status == .noPairingFile {
+            await onError("\(appName) is running without JIT: no pairing file yet. Finish \"Connect for JIT\" in setup (Settings ▸ SideHub Setup).")
+            return
+        }
+        do {
+            try await SideHubJIT.enableJIT(pid: pid, bundleID: nil, appName: appName, script: scriptData)
+            await MainActor.run { SideHubStatus.shared.lastJITResult = "JIT enabled for \(appName)" }
+        } catch {
+            var message = "\(appName) is running, but JIT couldn't be enabled:\n\(error.localizedDescription)"
+            if SideHubJIT.deviceNeedsJITScripts && scriptData == nil && SideHubJIT.bundledScript(forAppNamed: appName) == nil {
+                message += "\n\nOn this iPhone, Apple only allows JIT for apps that support StikDebug's JIT script (emulators and similar). Most apps don't need JIT and run fine without it."
+            } else {
+                message += "\n\nMake sure your VPN (LocalDevVPN) is on, then try again."
+            }
+            await onError(message)
+        }
+    }
+}
