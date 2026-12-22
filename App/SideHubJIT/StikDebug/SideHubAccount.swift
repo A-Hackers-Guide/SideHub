@@ -86,6 +86,7 @@ public final class SideHubAccount: ObservableObject {
         static let profilesExpiry = "SHAccountProfilesExpiry"
         static let lastRefresh = "SHAccountLastRefresh"
         static let anisetteID = "SHAnisetteIdentifier"
+        static let lastAnisette = "SHLastAnisetteServer"
         // keychain
         static let password = "appleIDPassword"
         static let session = "session"
@@ -193,16 +194,37 @@ public final class SideHubAccount: ObservableObject {
 
     private func authenticate(appleID: String, password: String) async throws -> (Session, Team) {
         stage = .working("Contacting Apple…")
-        let anisette = try await fetchAnisette()
-        stage = .working("Signing in…")
-        let auth = try await portal.authenticate(
-            appleID: appleID, password: password, anisetteData: anisette,
-            xcodeVersion: xcodeVersion,
-            accountRepairHandler: { _, _ in .proceed },
-            verificationHandler: { [weak self] request in
-                guard let self else { return .cancel }
-                return await self.handleTwoFactor(request)
-            })
+        let servers = await anisetteServers()
+        let start = servers.firstIndex(where: { $0.absoluteString == UserDefaults.standard.string(forKey: Keys.lastAnisette) }) ?? 0
+        let attempts = min(servers.count, 6)
+        var lastError: Error?
+        var authResult: AuthSession?
+        // Apple sometimes answers "503 Service Temporarily Unavailable" for sign-in data from a busy or
+        // distrusted anisette server. Wrong passwords and other real errors stop right away.
+        for attempt in 0..<attempts {
+            let server = servers[(start + attempt) % servers.count]
+            do {
+                let anisette = try await fetchAnisette(from: server)
+                stage = .working(attempt == 0 ? "Signing in…" : "Signing in (try \(attempt + 1))…")
+                authResult = try await portal.authenticate(
+                    appleID: appleID, password: password, anisetteData: anisette,
+                    xcodeVersion: xcodeVersion,
+                    accountRepairHandler: { _, _ in .proceed },
+                    verificationHandler: { [weak self] request in
+                        guard let self else { return .cancel }
+                        return await self.handleTwoFactor(request)
+                    })
+                UserDefaults.standard.set(server.absoluteString, forKey: Keys.lastAnisette)
+                break
+            } catch {
+                lastError = error
+                guard Self.isAppleBusy(error) || Self.isAnisetteFailure(error) else { throw Self.friendly(error) }
+                log("Apple refused sign-in data from \(server.host ?? "server") (\(Self.isAppleBusy(error) ? "503" : "anisette error")); trying another")
+            }
+        }
+        guard let auth = authResult else {
+            throw SideHubError("Apple's sign-in service is refusing requests right now (503). This is on Apple's side, often after several tries in a row. Wait 10–15 minutes, then try again. If it keeps happening, turn off Low Data Mode and any VPN other than LocalDevVPN.\n\nDetails: \(Self.shortDescription(lastError))")
+        }
         log("Signed in")
         if let data = try? JSONEncoder().encode(auth.session) { Vault.set(data, Keys.session) }
 
@@ -221,7 +243,7 @@ public final class SideHubAccount: ObservableObject {
            session.isValid,
            let teamID {
             log("Reusing saved Apple session")
-            session.anisetteData = try await fetchAnisette()
+            session.anisetteData = try await fetchAnisette(from: anisetteServers().first!)
             let account = try await portal.fetchAccount(session: session)
             let teams = try await portal.fetchTeams(for: account, session: session)
             if let team = teams.first(where: { $0.identifier == teamID }) { return (session, team) }
@@ -361,13 +383,16 @@ public final class SideHubAccount: ObservableObject {
 
     // MARK: Anisette
 
-    private func fetchAnisette() async throws -> AnisetteData {
+    private func anisetteServers() async -> [URL] {
         var servers: [URL] = []
         if let list = try? await AnisetteDataManager.shared.fetchServerList(from: URL(string: "https://servers.sidestore.io/servers.json")!) {
             servers = list.servers.filter { !$0.isHidden }.compactMap { URL(string: $0.address) }
         }
         if servers.isEmpty { servers = [URL(string: "https://ani.sidestore.io")!] }
+        return servers
+    }
 
+    private func fetchAnisette(from server: URL) async throws -> AnisetteData {
         let identifier: UUID
         if let saved = UserDefaults.standard.string(forKey: Keys.anisetteID), let uuid = UUID(uuidString: saved) {
             identifier = uuid
@@ -376,10 +401,34 @@ public final class SideHubAccount: ObservableObject {
             UserDefaults.standard.set(identifier.uuidString, forKey: Keys.anisetteID)
         }
         let (data, newBlob) = try await AnisetteDataManager.shared.fetchAnisetteDataWithFailover(
-            servers: servers, identifier: identifier, existingAdiBlob: Vault.data(Keys.adiBlob),
+            servers: [server], identifier: identifier, existingAdiBlob: Vault.data(Keys.adiBlob),
             onSuccess: { url in SideHubLog.log("account", "Anisette from \(url.host ?? url.absoluteString)") })
         if let newBlob { Vault.set(newBlob, Keys.adiBlob) }
         return data
+    }
+
+    // MARK: Error wording
+
+    static func isAppleBusy(_ error: Error) -> Bool {
+        if case ServerError.invalidResponseFormat(let raw) = error { return raw.contains("503") || raw.contains("<html") }
+        return "\(error)".contains("503")
+    }
+
+    static func isAnisetteFailure(_ error: Error) -> Bool { error is AnisetteError }
+
+    static func shortDescription(_ error: Error?) -> String {
+        guard let error else { return "unknown" }
+        if case ServerError.invalidResponseFormat(let raw) = error {
+            if raw.contains("503") { return "503 Service Temporarily Unavailable" }
+            return "unexpected reply from Apple"
+        }
+        return String(error.localizedDescription.prefix(200))
+    }
+
+    static func friendly(_ error: Error) -> Error {
+        if error is SideHubError { return error }
+        if case ServerError.invalidResponseFormat = error { return SideHubError("Apple sent an unexpected reply (\(shortDescription(error))). Try again in a few minutes.") }
+        return error
     }
 
     // MARK: Device link
