@@ -142,11 +142,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                     VStack(spacing: 18) {
                         if filteredApps.isEmpty && searchContext.debouncedQuery.isEmpty {
                             sideHubEmptyState
-                        } else if searchContext.debouncedQuery.isEmpty {
-                            SideHubLibraryView(apps: filteredApps,
-                                               onLaunch: { app in await sideHubLaunch(app) },
-                                               onSettings: { app in sideHubOptionsApp = app },
-                                               onError: { message in errorInfo = message; errorShow = true })
                         } else {
                             SideHubAppGrid(apps: filteredApps,
                                            onLaunch: { app in await sideHubLaunch(app) },
@@ -215,14 +210,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         .animation(searchContext.isTyping ? nil : .easeInOut, value: filteredHiddenApps)
                     }
 
-                    let appCount = sharedModel.isHiddenAppUnlocked ? filteredApps.count + filteredHiddenApps.count : filteredApps.count
-                    Text(appCount > 0 || searchContext.debouncedQuery != "" ? "lc.appList.appCounter %lld".localizeWithFormat(appCount) : (sharedModel.multiLCStatus == 2 ? "lc.appList.convertToSharedToShowInLC2".loc : "lc.appList.installTip".loc))
-                        .padding(.horizontal)
-                        .foregroundStyle(.gray)
-                        .animation(searchContext.isTyping ? nil : .easeInOut, value: appCount)
-                        .onTapGesture(count: 3) {
-                            Task { await authenticateUser() }
-                        }
                 }.animation(searchContext.isTyping ? nil : .easeInOut, value: LCUtils.appGroupUserDefault.bool(forKey: "LCStrictHiding"))
 
                 if sharedModel.multiLCStatus == 2 {
@@ -258,32 +245,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         } else {
                             ProgressView().progressViewStyle(.circular).padding(.horizontal, 8)
                         }
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
-                            ForEach(AppSortType.allCases, id: \.self) { sortType in
-                                Label(sortType.displayName, systemImage: sortType.systemImage)
-                                    .tag(sortType)
-                            }
-                        }
-                        .onChange(of: sharedAppSortManager.appSortType) { newValue in
-                            if sharedAppSortManager.appSortType == .custom {
-                                customSortViewPresent = true
-                            }
-                        }
-                        if sharedAppSortManager.appSortType == .custom {
-                            Divider()
-                            
-                            Button {
-                                customSortViewPresent = true
-                            } label: {
-                                Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
-                            }
-                        }
-                    } label: {
-                        Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
                     }
                 }
             }
