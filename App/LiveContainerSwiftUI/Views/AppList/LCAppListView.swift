@@ -521,6 +521,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         UserDefaults.standard.set(Array(decided), forKey: "SHJITDecidedApps")
     }
 
+    @MainActor static var launchStarted: [String: Date] = [:]
+
     func sideHubLaunch(_ app: LCAppModel) async {
         if app.appInfo.isLocked && !sharedModel.isHiddenAppUnlocked {
             do {
@@ -531,7 +533,18 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 return
             }
         }
-        SideHubLog.log("apps", "Launching \(app.appInfo.displayName() ?? "app")\(app.uiIsJITNeeded ? " with JIT" : "")")
+        let name = app.appInfo.displayName() ?? "app"
+        if app.isAppRunning {
+            // A launch that never finished (e.g. the app quit while starting) must not block it forever.
+            if let started = Self.launchStarted[name], Date().timeIntervalSince(started) < 30 {
+                SideHubLog.log("apps", "\(name) is still starting; ignoring tap")
+                return
+            }
+            SideHubLog.log("apps", "\(name) was stuck starting; resetting")
+            app.isAppRunning = false
+        }
+        Self.launchStarted[name] = Date()
+        SideHubLog.log("apps", "Launching \(name)\(app.uiIsJITNeeded ? " with JIT" : "")")
         do {
             try await app.runApp()
         } catch {

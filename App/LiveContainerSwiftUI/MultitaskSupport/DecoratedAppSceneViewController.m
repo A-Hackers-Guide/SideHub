@@ -354,6 +354,11 @@ static BOOL SHFullScreenApps(void) {
 }
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
+    if (self.pidAvailableHandler) {
+        void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
+        self.pidAvailableHandler = nil;
+        handler(nil, [NSError errorWithDomain:@"SideHub" code:3 userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"%@ closed before it finished starting.", self.title ?: @"The app"]}]);
+    }
     BOOL skipTerminationScreen = SHFullScreenApps() || [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
     if(isManual || skipTerminationScreen) {
@@ -386,6 +391,12 @@ static BOOL SHFullScreenApps(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if(error) {
             [vc appTerminationCleanUp];
+            // Finish the pending launch, or the app stays "launching" and later taps do nothing.
+            if (self.pidAvailableHandler) {
+                void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
+                self.pidAvailableHandler = nil;
+                handler(nil, error);
+            }
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"lc.common.error".loc message:error.localizedDescription preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.ok".loc style:UIAlertActionStyleCancel handler:nil]];
             [alert addAction:[UIAlertAction actionWithTitle:@"lc.common.copy".loc style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
@@ -396,7 +407,9 @@ static BOOL SHFullScreenApps(void) {
             self.pid = vc.pid;
             [self updateOriginalFrame];
             if (self.pidAvailableHandler) {
-                self.pidAvailableHandler(@(self.pid), nil);
+                void (^handler)(NSNumber *, NSError *) = self.pidAvailableHandler;
+                self.pidAvailableHandler = nil;
+                handler(@(self.pid), nil);
             }
         }
     });
