@@ -137,7 +137,7 @@ enum ScriptStore {
 
     private static func ensureBundledScripts(in directory: URL, fileManager: FileManager) throws {
         for resource in bundledResources {
-            guard let bundleURL = Bundle.module.url(forResource: resource.resourceName, withExtension: "js", subdirectory: "Scripts") else {
+            guard let bundleURL = SideHubJITResources.scriptURL(resource.resourceName) else {
                 continue
             }
 
@@ -177,7 +177,7 @@ enum ScriptStore {
             return (data, resource.fileName)
         }
 
-        guard let bundleURL = Bundle.module.url(forResource: resource.resourceName, withExtension: "js", subdirectory: "Scripts"),
+        guard let bundleURL = SideHubJITResources.scriptURL(resource.resourceName),
               let data = try? Data(contentsOf: bundleURL) else {
             return nil
         }

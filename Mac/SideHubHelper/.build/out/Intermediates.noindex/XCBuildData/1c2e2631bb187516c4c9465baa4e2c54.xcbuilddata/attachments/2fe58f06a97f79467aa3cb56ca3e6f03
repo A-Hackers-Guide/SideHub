@@ -1,0 +1,26 @@
+{
+  "" : {
+    "const-values" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelper-primary.swiftconstvalues",
+    "dependencies" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelper-primary.d",
+    "diagnostics" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelper-primary.dia",
+    "emit-module-dependencies" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelper-primary-emit-module.d",
+    "emit-module-diagnostics" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelper-primary-emit-module.dia",
+    "pch" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelper-primary-Bridging-header.pch",
+    "swift-dependencies" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelper-primary.swiftdeps"
+  },
+  "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/Sources/SideHubHelper/Device.swift" : {
+    "index-unit-output-path" : "/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/Device.o",
+    "llvm-bc" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/Device.bc",
+    "object" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/Device.o"
+  },
+  "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/Sources/SideHubHelper/HelperModel.swift" : {
+    "index-unit-output-path" : "/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/HelperModel.o",
+    "llvm-bc" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/HelperModel.bc",
+    "object" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/HelperModel.o"
+  },
+  "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/Sources/SideHubHelper/SideHubHelperApp.swift" : {
+    "index-unit-output-path" : "/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelperApp.o",
+    "llvm-bc" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelperApp.bc",
+    "object" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper/.build/out/Intermediates.noindex/SideHubHelper.build/Release/SideHubHelper-p.build/Objects-normal/arm64/SideHubHelperApp.o"
+  }
+}

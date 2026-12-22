@@ -1,0 +1,62 @@
+//
+//  SideHubHelperApp.swift
+//  SideHub Helper — menu bar companion for SideHub on your iPhone.
+//
+
+import SwiftUI
+
+@main
+struct SideHubHelperApp: App {
+    @StateObject private var model = HelperModel()
+
+    var body: some Scene {
+        MenuBarExtra {
+            HelperMenu(model: model)
+        } label: {
+            Image(systemName: model.busy != nil ? "arrow.triangle.2.circlepath" :
+                    (model.hubInstalled ? "iphone.gen3.badge.checkmark" : "iphone.gen3"))
+                .task { model.start() }
+        }
+    }
+}
+
+struct HelperMenu: View {
+    @ObservedObject var model: HelperModel
+
+    var body: some View {
+        if let phone = model.phone {
+            Text("\(phone.name) · \(phone.connectionText)")
+        } else {
+            Text("No iPhone connected")
+        }
+        if model.hubInstalled {
+            Text(model.expiryText)
+            if let s = model.status {
+                Text(s.jitReady ? "JIT: ready" : "JIT: not connected")
+                if !s.certificateReady { Text("Apple ID: not signed in yet") }
+            }
+        }
+        if let busy = model.busy { Text(busy) }
+        Text(model.lastMessage)
+
+        Divider()
+        Button("Check Now") { Task { await model.tick() } }
+            .keyboardShortcut("r")
+            .disabled(model.busy != nil)
+        Button("Send Pairing File to iPhone…") { model.sendPairingFile() }
+            .disabled(model.busy != nil || !model.hubInstalled)
+        Button(model.hubInstalled ? "Reinstall SideHub Now (keeps apps & saves)" : "Install SideHub on iPhone") {
+            Task { await model.reinstall() }
+        }
+        .disabled(model.busy != nil || model.phone == nil)
+
+        Divider()
+        Toggle("Auto-reinstall Before Expiry", isOn: $model.autoReinstall)
+        Toggle("Open at Login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
+        Button("Open SideHub Project in Xcode") { model.openProject() }
+        Button("Show Log") { model.openLog() }
+        Divider()
+        Button("Quit SideHub Helper") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+}

@@ -94,7 +94,7 @@ public enum SideHubJIT {
     /// The script StikDebug ships for a known app (emulators etc.), if any.
     public static func bundledScript(forAppNamed name: String) -> Data? {
         guard let resource = ScriptStore.autoScriptResource(for: name),
-              let url = Bundle.module.url(forResource: resource.resourceName, withExtension: "js", subdirectory: "Scripts")
+              let url = SideHubJITResources.scriptURL(resource.resourceName)
         else { return nil }
         return try? Data(contentsOf: url)
     }

@@ -10,6 +10,14 @@ PB=/usr/libexec/PlistBuddy
 SRC_APP="${ROOT}/build/SideStore.xcarchive/Products/Applications/SideStore.app"
 DYLIBIFY="${ROOT}/build/tools/dylibify"
 
+# StikDebug's JIT scripts (SwiftPM resource bundle of the SideHubJIT package) -> app resources
+if [ -d "${BUILT_PRODUCTS_DIR}/SideHubJIT_SideHubJIT.bundle" ]; then
+  rm -rf "${APP}/SideHubJIT_SideHubJIT.bundle"
+  ditto "${BUILT_PRODUCTS_DIR}/SideHubJIT_SideHubJIT.bundle" "${APP}/SideHubJIT_SideHubJIT.bundle"
+else
+  echo "warning: SideHubJIT resource bundle not found; built-in JIT scripts will be unavailable"
+fi
+
 if [ "${PLATFORM_NAME}" != "iphoneos" ]; then
   echo "note: Skipping SideStore embed for ${PLATFORM_NAME}"; exit 0
 fi
