@@ -79,6 +79,11 @@ struct LaunchAppIntent: AppIntent {
         await ext?.beginRequest(withInputItems: [extensionItem])
     }
     
+    /// Opens a URL from this extension (SpringBoard only allows it via the share extension).
+    static func openThroughShareExtension(_ url: URL) async throws {
+        try await LaunchAppIntent().openURL(launchOptions: ["url": url])
+    }
+
     func perform() async throws -> some IntentResult {
         // sanitize url
         let normalizedLaunchScheme = launchURL.scheme?.lowercased()

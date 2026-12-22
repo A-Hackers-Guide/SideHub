@@ -5,6 +5,7 @@
 //  The Status tab: signing, JIT connection, Refresh and Reconnect, all in one place.
 //
 
+import AppIntents
 import SwiftUI
 import SideHubJIT
 
@@ -30,6 +31,22 @@ struct SideHubStatusView: View {
                              account.isSignedIn ? .blue : .gray)
                         tile("Apps", "\(sharedModel.apps.count)", "square.grid.2x2.fill", .purple)
                     }
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Siri", systemImage: "mic.fill").font(.headline)
+                        Text("Say \u{201C}Hey Siri, refresh my apps in SideHub\u{201D} and SideHub re-signs everything.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Text("Want just \u{201C}Refresh my apps\u{201D}? In Shortcuts, add SideHub's Refresh My Apps action to a new shortcut and name it Refresh my apps.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        ShortcutsLink()
+                            .shortcutsLinkStyle(.automaticOutline)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemBackground)))
 
                     if let expiry = status.expiry {
                         Label("Apps stay signed until \(expiry.formatted(date: .abbreviated, time: .shortened)).",

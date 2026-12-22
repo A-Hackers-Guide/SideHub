@@ -14,3 +14,7 @@ fi
 
 # SideHub has its own Apple ID sign-in now; make sure no SideStore copy from older builds is left behind.
 rm -rf "${APP}/Frameworks/SideStoreApp.framework"
+
+# Leftover Siri/App Shortcuts metadata from the old embedded SideStore points at intents that no
+# longer exist. SideHub's own shortcuts ("Refresh my apps") live in LaunchAppExtension.
+rm -rf "${APP}/Metadata.appintents"
