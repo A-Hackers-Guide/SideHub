@@ -382,7 +382,6 @@ public final class SideHubAccount: ObservableObject {
 
     private func ensureConnection() async -> Bool {
         if TunnelManager.shared.isConnected { return true }
-        if SideHubJIT.repairPairingFile() { SideHubJIT.connect(reconnect: true) }
         guard SideHubJIT.hasPairingFile else {
             log("No pairing file; can't reach developer services")
             return false

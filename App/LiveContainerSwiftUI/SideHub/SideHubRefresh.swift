@@ -24,7 +24,7 @@ enum SideHubRefresh {
 
     /// Call from application(_:didFinishLaunchingWithOptions:).
     static func registerAtLaunch() {
-        SideHubJIT.repairPairingFile()   // fixes a pairing file the helper sent before this fix
+        SideHubJIT.removeUnusablePairingFile()   // an earlier helper sent a USB pair record
         BGTaskScheduler.shared.register(forTaskWithIdentifier: taskID, using: nil) { task in
             guard let task = task as? BGAppRefreshTask else { task.setTaskCompleted(success: false); return }
             handle(task)

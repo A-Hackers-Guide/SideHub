@@ -51,34 +51,28 @@ public enum SideHubJIT {
 
     /// Accepts a .plist / .mobiledevicepairing from the file picker, Files, AirDrop or the Mac helper.
     public static func importPairingFile(from url: URL) throws {
+        if let data = try? Data(contentsOf: url), isUSBPairRecord(data) {
+            SideHubLog.log("jit", "Ignored a USB pairing record; SideHub needs the iPhone's own pairing")
+            throw NSError(domain: "SideHub", code: 1, userInfo: [NSLocalizedDescriptionKey:
+                "That's a USB pairing record, which iOS 27 JIT can't use. Pair on this iPhone instead (Settings ▸ Connection & JIT ▸ Pair This iPhone)."])
+        }
         try PairingFileStore.importFromPicker(url)
-        repairPairingFile()
     }
 
-    /// A Mac's own pair record (what SideHub Helper sends) has no DevicePublicKey, which the
-    /// connection library requires. It's the public key inside DeviceCertificate, so add it.
+    /// Lockdown pair records (from a Mac's usbmuxd, iloader, jitterbugpair) have HostID/DeviceCertificate;
+    /// the RemotePairing files this JIT engine reads don't.
+    static func isUSBPairRecord(_ data: Data) -> Bool {
+        guard let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else { return false }
+        return plist["DeviceCertificate"] != nil && plist["HostID"] != nil
+    }
+
+    /// Removes a stored USB pair record (an earlier SideHub Helper sent one) so setup asks to pair again.
     @discardableResult
-    public static func repairPairingFile() -> Bool {
+    public static func removeUnusablePairingFile() -> Bool {
         let url = PairingFileStore.prepareURL()
-        guard let data = try? Data(contentsOf: url),
-              var plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any],
-              plist["DevicePublicKey"] == nil,
-              let certPEM = plist["DeviceCertificate"] as? Data,
-              let pemText = String(data: certPEM, encoding: .utf8) else { return false }
-        let base64 = pemText.components(separatedBy: "\n").filter { !$0.hasPrefix("-----") && !$0.isEmpty }.joined()
-        guard let der = Data(base64Encoded: base64),
-              let cert = SecCertificateCreateWithData(nil, der as CFData),
-              let key = SecCertificateCopyKey(cert),
-              let pkcs1 = SecKeyCopyExternalRepresentation(key, nil) as Data? else {
-            SideHubLog.log("jit", "Pairing file has no DevicePublicKey and it couldn't be derived")
-            return false
-        }
-        let body = pkcs1.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
-        let pem = "-----BEGIN RSA PUBLIC KEY-----\n\(body)\n-----END RSA PUBLIC KEY-----\n"
-        plist["DevicePublicKey"] = Data(pem.utf8)
-        guard let out = try? PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0),
-              (try? out.write(to: url, options: .atomic)) != nil else { return false }
-        SideHubLog.log("jit", "Added DevicePublicKey to the pairing file")
+        guard let data = try? Data(contentsOf: url), isUSBPairRecord(data) else { return false }
+        try? PairingFileStore.remove()
+        SideHubLog.log("jit", "Removed a USB pairing record that JIT can't use; pair on this iPhone again")
         return true
     }
 

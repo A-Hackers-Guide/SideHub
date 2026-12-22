@@ -21,7 +21,6 @@ final class HelperModel: ObservableObject {
 
     let projectRoot: URL
     private var timer: Timer?
-    private var sentPairing = Set<String>()
     private var lastCertificateAttempt: Date? {
         get { UserDefaults.standard.object(forKey: "lastCertificateAttempt") as? Date }
         set { UserDefaults.standard.set(newValue, forKey: "lastCertificateAttempt") }
@@ -107,19 +106,9 @@ final class HelperModel: ObservableObject {
         }
     }
 
-    /// Hands SideHub what it can't get on its own: this Mac's pairing with the iPhone (for JIT and
-    /// installing profiles) and the Apple Development certificate (free accounts get only one).
+    /// Hands SideHub the Apple Development certificate (free accounts get only one).
     private func provisionIfNeeded(device: PhoneDevice, bundleID: String) async {
         guard let status else { return }
-        if !status.jitReady, !sentPairing.contains(device.udid) {
-            do {
-                try await DeviceControl.sendMacPairing(udid: device.udid, bundleID: bundleID, device: device)
-                sentPairing.insert(device.udid)
-                log("Sent this Mac's pairing to \(device.name)")
-            } catch {
-                log("Couldn't send pairing: \(error.localizedDescription)")
-            }
-        }
         if !status.certificateReady, let teamID,
            lastCertificateAttempt.map({ Date().timeIntervalSince($0) > 6 * 3600 }) ?? true {
             lastCertificateAttempt = Date()
@@ -153,25 +142,6 @@ final class HelperModel: ObservableObject {
     }
 
     // MARK: Actions
-
-    func sendPairingFile() {
-        guard let device = phone, hubInstalled, let bundleID else {
-            lastMessage = "Connect your iPhone with SideHub installed first"
-            return
-        }
-        Task {
-            busy = "Sending pairing…"
-            defer { busy = nil }
-            do {
-                try await DeviceControl.sendMacPairing(udid: device.udid, bundleID: bundleID, device: device)
-                sentPairing.insert(device.udid)
-                lastMessage = "Pairing sent. Open SideHub to finish."
-            } catch {
-                lastMessage = "Couldn't send pairing: \(error.localizedDescription)"
-            }
-            log(lastMessage)
-        }
-    }
 
     func sendSigningCertificate() {
         guard let device = phone, hubInstalled, let bundleID, let teamID else {

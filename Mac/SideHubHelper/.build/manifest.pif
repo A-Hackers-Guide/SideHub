@@ -5,11 +5,11 @@
       "name" : "SideHubHelper",
       "path" : "/Users/lexerkindle/Documents/GitHub/SideHub/Mac/SideHubHelper",
       "projects" : [
-        "ca2cbda3af10c9796a88cc2f35ceb87d6885ab7b263fd37cadc1ac02f0c75a68",
+        "7d580106fd20accb34940d28fa11cb43eecd8bcb2448556693d8dedcac74a0c7",
         "a1ad9da01bb04c507c98af4871d4556334424f646734c130b033a6d7186f2a78"
       ]
     },
-    "signature" : "e63e8153f2023f0d548c464f0985bbdc47618b2633ed26313647b64a7615f555",
+    "signature" : "f57c9aca89d5a06e69f20e2193367661c7f20a87f07d2fa72d5ca005e481a3a7",
     "type" : "workspace"
   },
   {
@@ -217,14 +217,6 @@
               {
                 "fileType" : "sourcecode.swift",
                 "guid" : "PACKAGE:sidehubhelper::MAINGROUP::REF_2::REF_2",
-                "name" : "PairRecord.swift",
-                "path" : "PairRecord.swift",
-                "sourceTree" : "<group>",
-                "type" : "file"
-              },
-              {
-                "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:sidehubhelper::MAINGROUP::REF_2::REF_3",
                 "name" : "SideHubHelperApp.swift",
                 "path" : "SideHubHelperApp.swift",
                 "sourceTree" : "<group>",
@@ -232,7 +224,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:sidehubhelper::MAINGROUP::REF_2::REF_4",
+                "guid" : "PACKAGE:sidehubhelper::MAINGROUP::REF_2::REF_3",
                 "name" : "SigningCertificate.swift",
                 "path" : "SigningCertificate.swift",
                 "sourceTree" : "<group>",
@@ -266,14 +258,6 @@
               {
                 "fileType" : "sourcecode.swift",
                 "guid" : "PACKAGE:sidehubhelper::MAINGROUP::REF_3::REF_2",
-                "name" : "PairRecord.swift",
-                "path" : "PairRecord.swift",
-                "sourceTree" : "<group>",
-                "type" : "file"
-              },
-              {
-                "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:sidehubhelper::MAINGROUP::REF_3::REF_3",
                 "name" : "SideHubHelperApp.swift",
                 "path" : "SideHubHelperApp.swift",
                 "sourceTree" : "<group>",
@@ -281,7 +265,7 @@
               },
               {
                 "fileType" : "sourcecode.swift",
-                "guid" : "PACKAGE:sidehubhelper::MAINGROUP::REF_3::REF_4",
+                "guid" : "PACKAGE:sidehubhelper::MAINGROUP::REF_3::REF_3",
                 "name" : "SigningCertificate.swift",
                 "path" : "SigningCertificate.swift",
                 "sourceTree" : "<group>",
@@ -307,12 +291,12 @@
       "projectIsPackage" : "true",
       "projectName" : "SideHubHelper",
       "targets" : [
-        "2f138c738b70e56cdb2f0b7094111f91cac7eab7cd86f3004e52c1a87dbf0ea6",
-        "1de724b9a847cd256a0209d010a7797bc106e55f2e48380e446906dfcc9d6841",
+        "242998c4003f0c1a0ffa5640d661b2625cf603f86b641f9233633a9f82c00247",
+        "b0611d41f79aa82083cdf165f641da80da7c7d04ecdcd30fb3224534492db201",
         "ee75da2ed5028197d285d0babfdd65abe5823dbaf5f6cb7fc3c9e99014f6fb96"
       ]
     },
-    "signature" : "ca2cbda3af10c9796a88cc2f35ceb87d6885ab7b263fd37cadc1ac02f0c75a68",
+    "signature" : "7d580106fd20accb34940d28fa11cb43eecd8bcb2448556693d8dedcac74a0c7",
     "type" : "project"
   },
   {
@@ -452,15 +436,6 @@
 
               ],
               "removeHeadersOnCopy" : "false"
-            },
-            {
-              "codeSignOnCopy" : "false",
-              "fileReference" : "PACKAGE:sidehubhelper::MAINGROUP::REF_2::REF_4",
-              "guid" : "PACKAGE-PRODUCT:sidehubhelper_SideHubHelper.SideHubHelper::BUILDPHASE_0::4",
-              "platformFilters" : [
-
-              ],
-              "removeHeadersOnCopy" : "false"
             }
           ],
           "guid" : "PACKAGE-PRODUCT:sidehubhelper_SideHubHelper.SideHubHelper::BUILDPHASE_0",
@@ -486,7 +461,7 @@
       "productTypeIdentifier" : "com.apple.product-type.tool",
       "type" : "standard"
     },
-    "signature" : "2f138c738b70e56cdb2f0b7094111f91cac7eab7cd86f3004e52c1a87dbf0ea6",
+    "signature" : "242998c4003f0c1a0ffa5640d661b2625cf603f86b641f9233633a9f82c00247",
     "type" : "target"
   },
   {
@@ -657,15 +632,6 @@
 
               ],
               "removeHeadersOnCopy" : "false"
-            },
-            {
-              "codeSignOnCopy" : "false",
-              "fileReference" : "PACKAGE:sidehubhelper::MAINGROUP::REF_3::REF_4",
-              "guid" : "PACKAGE-TARGET:SideHubHelper-4BB8B79969ABEE11-testable::BUILDPHASE_0::4",
-              "platformFilters" : [
-
-              ],
-              "removeHeadersOnCopy" : "false"
             }
           ],
           "guid" : "PACKAGE-TARGET:SideHubHelper-4BB8B79969ABEE11-testable::BUILDPHASE_0",
@@ -691,7 +657,7 @@
       "productTypeIdentifier" : "org.swift.product-type.common.object",
       "type" : "standard"
     },
-    "signature" : "1de724b9a847cd256a0209d010a7797bc106e55f2e48380e446906dfcc9d6841",
+    "signature" : "b0611d41f79aa82083cdf165f641da80da7c7d04ecdcd30fb3224534492db201",
     "type" : "target"
   },
   {
