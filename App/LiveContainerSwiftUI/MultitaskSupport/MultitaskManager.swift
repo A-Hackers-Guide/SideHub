@@ -15,12 +15,14 @@ enum MultitaskMode : Int {
     
     @objc class func registerMultitaskContainer(container: String) {
         usingMultitaskContainers.append(container)
+        SideHubPlayStats.started(container: container)
     }
     
     @objc class func unregisterMultitaskContainer(container: String) {
         usingMultitaskContainers.removeAll(where: { c in
             return c == container
         })
+        SideHubPlayStats.stopped(container: container)
     }
     
     @objc class func isUsing(container: String) -> Bool {

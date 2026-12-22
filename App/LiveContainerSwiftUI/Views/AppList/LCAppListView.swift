@@ -143,6 +143,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         SideHubStatusCard(openSettings: { sharedModel.selectedTab = .settings })
                         if filteredApps.isEmpty && searchContext.debouncedQuery.isEmpty {
                             sideHubEmptyState
+                        } else if searchContext.debouncedQuery.isEmpty {
+                            SideHubLibraryView(apps: filteredApps,
+                                               onLaunch: { app in await sideHubLaunch(app) },
+                                               onSettings: { app in sideHubOptionsApp = app },
+                                               onError: { message in errorInfo = message; errorShow = true })
                         } else {
                             SideHubAppGrid(apps: filteredApps,
                                            onLaunch: { app in await sideHubLaunch(app) },

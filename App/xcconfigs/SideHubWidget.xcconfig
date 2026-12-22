@@ -1,0 +1,8 @@
+//
+//  SideHubWidget.xcconfig
+//  SideHub's Home Screen / Lock Screen widgets
+//
+
+#include "Global.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = $(LIVECONTAINER_BUNDLE_IDENTIFIER).SideHubWidget

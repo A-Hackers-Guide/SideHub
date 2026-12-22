@@ -220,6 +220,11 @@
 	<string>The guest app is requesting for this permission.</string>
 	<key>SBAppUsesLocalNotifications</key>
 	<integer>1</integer>
+	<key>SHAppGroups</key>
+	<array>
+		<string>$(APP_GROUP_SIDESTORE)</string>
+		<string>$(APP_GROUP_ALTSTORE)</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

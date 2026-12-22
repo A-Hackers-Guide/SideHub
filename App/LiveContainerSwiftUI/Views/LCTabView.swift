@@ -29,6 +29,16 @@ struct LCTabView: View {
                     Label("Apps", systemImage: "square.grid.2x2.fill")
                 }
                 .tag(LCTabIdentifier.apps)
+            SideHubWidgetsView()
+                .tabItem {
+                    Label("Widgets", systemImage: "rectangle.3.group.fill")
+                }
+                .tag(LCTabIdentifier.widgets)
+            SideHubStatsView()
+                .tabItem {
+                    Label("Stats", systemImage: "chart.bar.fill")
+                }
+                .tag(LCTabIdentifier.stats)
             SideHubSettingsView()
                 .tabItem {
                     Label("Settings", systemImage: "gearshape.fill")
@@ -87,6 +97,13 @@ struct LCTabView: View {
             checkAndSaveBundleId()
             checkGetTaskAllow()
             checkPrivateContainerBookmark()
+            SideHubWidgetSync.publish(apps: sharedModel.apps)
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { SideHubWidgetSync.publish(apps: sharedModel.apps) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .sideHubPlayStatsChanged)) { _ in
+            SideHubWidgetSync.publish(apps: sharedModel.apps)
         }
         .onReceive(pub) { out in
             if let scene1 = sceneDelegate.window?.windowScene, let scene2 = out.object as? UIWindowScene, scene1 == scene2 {
@@ -109,6 +126,10 @@ struct LCTabView: View {
                 Task { await SideHubRefresh.refreshIfNeeded(force: true, interactive: true) }
             } else if url.host?.lowercased() == "settings" {
                 sharedModel.selectedTab = .settings
+            } else if url.host?.lowercased() == "widgets" {
+                sharedModel.selectedTab = .widgets
+            } else if url.host?.lowercased() == "stats" {
+                sharedModel.selectedTab = .stats
             }
             return
         }
