@@ -1,0 +1,17 @@
+//
+//  Global.xcconfig
+//  SideHub (fork of LiveContainer)
+//
+//  Put your Team ID in ../SideHub.local.xcconfig (created by scripts/setup.sh):
+//      DEVELOPMENT_TEAM = ABCDE12345
+//
+
+DEVELOPMENT_TEAM = AAAAA11111
+#include? "../../SideHub.local.xcconfig"
+
+// Free Apple IDs can't register IDs owned by other teams, so everything gets the team suffix.
+DEVELOPMENT_TEAM_SUFFIX = .$(DEVELOPMENT_TEAM)
+
+APP_GROUP_SIDESTORE = group.com.SideStore.SideStore$(DEVELOPMENT_TEAM_SUFFIX)
+APP_GROUP_ALTSTORE = group.com.rileytestut.AltStore$(DEVELOPMENT_TEAM_SUFFIX)
+LIVECONTAINER_BUNDLE_IDENTIFIER = com.sidehub.app$(DEVELOPMENT_TEAM_SUFFIX)
