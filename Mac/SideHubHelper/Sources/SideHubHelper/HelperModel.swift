@@ -145,6 +145,27 @@ final class HelperModel: ObservableObject {
         }
     }
 
+    func sendSigningCertificate() {
+        guard let device = phone, hubInstalled, let bundleID, let teamID else {
+            lastMessage = "Connect your iPhone with SideHub installed first"
+            return
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        Task {
+            busy = "Sending signing certificate…"
+            defer { busy = nil }
+            do {
+                let export = try SigningCertificate.exportIdentity(teamID: teamID)
+                try await DeviceControl.sendSigningCertificate(export, bundleID: bundleID, device: device)
+                lastMessage = "Signing certificate sent. Open SideHub to finish."
+                notify("Signing certificate sent", "Open SideHub on \(device.name); it imports the certificate automatically.")
+            } catch {
+                lastMessage = "Couldn't send certificate: \(error.localizedDescription)"
+            }
+            log(lastMessage)
+        }
+    }
+
     /// Rebuilds SideHub with Xcode's signing for your Apple ID and installs it over the existing
     /// copy. Same bundle ID, so every app and save inside SideHub is kept.
     func reinstall() async {

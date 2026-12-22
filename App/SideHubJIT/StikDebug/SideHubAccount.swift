@@ -190,6 +190,32 @@ public final class SideHubAccount: ObservableObject {
         stage = .idle
     }
 
+    // MARK: Certificate from the Mac
+
+    /// Imports the Mac's Apple Development certificate (sent by SideHub Helper). It's the certificate
+    /// SideHub itself is signed with, so it's always in SideHub's profiles. Returns an error message or nil.
+    public func importCertificate(p12: Data, password: String) -> String? {
+        do {
+            let keyStore = try KeyStore(p12Data: p12, password: password)
+            if let notAfter = keyStore.certificate.notAfter, notAfter < Date() {
+                return "That certificate has expired."
+            }
+            Vault.set(p12, Keys.p12)
+            Vault.set(password, Keys.p12Password)
+            UserDefaults.standard.set(keyStore.certificate.serialNumberHex, forKey: Keys.certSerial)
+            if let notAfter = keyStore.certificate.notAfter {
+                UserDefaults.standard.set(notAfter, forKey: Keys.certExpiry)
+                certificateExpiry = notAfter
+            }
+            log("Imported certificate from Mac (\(keyStore.certificate.commonName ?? "Apple Development"), \(keyStore.certificate.serialNumberHex.prefix(8))…)")
+            onCertificate?(SigningResult(p12: p12, password: password))
+            return nil
+        } catch {
+            log("Certificate import failed: \(error.localizedDescription)")
+            return "Couldn't read the certificate: \(error.localizedDescription)"
+        }
+    }
+
     // MARK: Steps
 
     private func authenticate(appleID: String, password: String) async throws -> (Session, Team) {
@@ -308,7 +334,7 @@ public final class SideHubAccount: ObservableObject {
             let ours = portalCerts.filter { ($0.metadata["machineName"] ?? "").hasPrefix("SideHub") }
             guard !ours.isEmpty else {
                 log("Could not create certificate: \(error.localizedDescription)")
-                throw SideHubError("Apple wouldn't create another certificate for this Apple ID (free accounts allow only a few). Remove an old one at developer.apple.com or in Xcode ▸ Settings ▸ Accounts ▸ Manage Certificates, then tap Refresh.")
+                throw SideHubError("Your Apple ID already has its development certificate (the one Xcode made on your Mac), and free accounts can't have another. On your Mac, choose SideHub Helper ▸ Send Signing Certificate to iPhone, then tap Refresh here.")
             }
             for cert in ours {
                 _ = try? await portal.revokeCertificate(cert, for: team, session: session)

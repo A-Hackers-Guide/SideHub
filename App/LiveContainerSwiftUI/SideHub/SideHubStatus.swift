@@ -92,6 +92,18 @@ final class SideHubStatus: ObservableObject {
             importPairingFile(item)
             try? fm.removeItem(at: item)
         }
+        // Signing certificate from SideHub Helper (signing.p12 + signing.json with its password)
+        let p12URL = Self.inboxURL.appendingPathComponent("signing.p12")
+        let infoURL = Self.inboxURL.appendingPathComponent("signing.json")
+        if let p12 = try? Data(contentsOf: p12URL),
+           let infoData = try? Data(contentsOf: infoURL),
+           let info = try? JSONSerialization.jsonObject(with: infoData) as? [String: Any],
+           let password = info["password"] as? String {
+            // Remove first: importing refreshes status, which checks the inbox again.
+            try? fm.removeItem(at: p12URL)
+            try? fm.removeItem(at: infoURL)
+            notice = SideHubAccount.shared.importCertificate(p12: p12, password: password) ?? "Signing certificate imported from your Mac"
+        }
     }
 
     private static func readHelperLastSeen() -> Date? {
