@@ -4,3 +4,5 @@ SideHub.local.xcconfig
 *.xcuserstate
 xcuserdata/
 .DS_Store
+.build/
+.swiftpm/

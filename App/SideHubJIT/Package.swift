@@ -10,11 +10,14 @@ let package = Package(
     products: [
         .library(name: "SideHubJIT", targets: ["SideHubJIT"]),
     ],
+    dependencies: [
+        .package(path: "../Vendor/SideSign"),
+    ],
     targets: [
         .binaryTarget(name: "idevice", path: "Vendor/idevice.xcframework"),
         .target(
             name: "SideHubJIT",
-            dependencies: ["idevice"],
+            dependencies: ["idevice", .product(name: "SideSign", package: "SideSign")],
             path: "StikDebug",
             exclude: [
                 "App",                      // StikDebug's own @main app, intents and bootstrapping

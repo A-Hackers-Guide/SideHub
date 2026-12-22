@@ -7,6 +7,7 @@
 
 import Combine
 import SwiftUI
+import SideHubJIT
 import UniformTypeIdentifiers
 
 class SearchContext: ObservableObject {
@@ -86,6 +87,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("SHJITByDefault") private var jitByDefault = true
     @AppStorage("SHSetupComplete") private var setupComplete = false
     @State private var showSideHubSetup = false
+    @State private var sideHubOptionsApp: LCAppModel?
     
     @ObservedObject var searchContext: SearchContext = SearchContext()
     var sortedApps: [LCAppModel] {
@@ -135,15 +137,15 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 })
                 .hidden()
                 
-                if simpleGrid {
+                if true { // SideHub: always the simple grid
                     VStack(spacing: 18) {
-                        SideHubStatusCard(showSetup: $showSideHubSetup)
+                        SideHubStatusCard(openSettings: { sharedModel.selectedTab = .settings })
                         if filteredApps.isEmpty && searchContext.debouncedQuery.isEmpty {
                             sideHubEmptyState
                         } else {
                             SideHubAppGrid(apps: filteredApps,
                                            onLaunch: { app in await sideHubLaunch(app) },
-                                           onSettings: { app in openNavigationView(view: AnyView(LCAppSettingsView(model: app))) },
+                                           onSettings: { app in sideHubOptionsApp = app },
                                            onError: { message in errorInfo = message; errorShow = true })
                         }
                     }
@@ -231,7 +233,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 }
             }
             
-            .navigationTitle("lc.appList.myApps".loc)
+            .navigationTitle("Apps")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if sharedModel.multiLCStatus != 2 {
@@ -253,30 +255,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                         }
                     }
                 }
-                ToolbarItem(placement: .topBarLeading) {
-                    if(UserDefaults.sideStoreExist()) {
-                        Button {
-                            LCUtils.openSideStore(delegate: self)
-                        } label: {
-                            IconImageView(icon: BuiltInSideStoreAppInfo.shared.iconIsDarkIcon(darkModeIcon))
-                                .frame(width: UIFont.preferredFont(forTextStyle: .body).lineHeight, height: UIFont.preferredFont(forTextStyle: .body).lineHeight)
-
-                        }
-                    } else {
-                        Button("Help", systemImage: "questionmark") {
-                            helpPresent = true
-                        }
-                    }
-                    
-
-                }
-                
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("lc.appList.openLink".loc, systemImage: "link", action: {
-                        Task { await onOpenWebViewTapped() }
-                    })
-                }
-                
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("Sort by", selection: $sharedAppSortManager.appSortType) {
@@ -298,10 +276,6 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             } label: {
                                 Label("lc.appList.sort.customManage".loc, systemImage: "slider.horizontal.3")
                             }
-                        }
-                        Divider()
-                        Toggle(isOn: $simpleGrid) {
-                            Label("Simple grid", systemImage: "square.grid.3x3")
                         }
                     } label: {
                         Label("Sort by", systemImage: "line.3.horizontal.decrease.circle")
@@ -413,6 +387,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         .fullScreenCover(isPresented: $safariViewOpened) {
             SafariView(url: $safariViewURL)
         }
+        .sheet(isPresented: Binding(get: { sideHubOptionsApp != nil }, set: { if !$0 { sideHubOptionsApp = nil } })) {
+            if let app = sideHubOptionsApp {
+                SideHubAppOptionsView(model: app, onDeleted: { sideHubOptionsApp = nil })
+            }
+        }
         .fullScreenCover(isPresented: $showSideHubSetup) {
             SideHubSetupView()
         }
@@ -517,7 +496,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         applySideHubJITDefault()
         SideHubStatus.shared.start()
+        SideHubLog.log("app", "SideHub \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") opened on iOS \(UIDevice.current.systemVersion)")
         if !setupComplete { showSideHubSetup = true }
+        Task { await SideHubRefresh.refreshIfNeeded(interactive: false) }
         for app in sharedModel.hiddenApps {
             app.delegate = self
         }
@@ -549,9 +530,11 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 return
             }
         }
+        SideHubLog.log("apps", "Launching \(app.appInfo.displayName() ?? "app")\(app.uiIsJITNeeded ? " with JIT" : "")")
         do {
             try await app.runApp()
         } catch {
+            SideHubLog.log("apps", "Launch failed: \(error.localizedDescription)")
             errorInfo = error.localizedDescription
             errorShow = true
         }
@@ -563,7 +546,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 .font(.system(size: 48))
                 .foregroundStyle(.secondary)
             Text("No apps yet").font(.title3.bold())
-            Text("Tap + to add an .ipa, or browse Sources.")
+            Text("Tap + to add an app from an .ipa file or a link.")
                 .foregroundStyle(.secondary)
             Button {
                 choosingIPA = true

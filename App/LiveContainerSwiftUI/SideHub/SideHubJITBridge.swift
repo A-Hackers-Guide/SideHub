@@ -33,14 +33,18 @@ enum SideHubJITBridge {
             SideHubJIT.connect()
             return SideHubJIT.status
         }
+        SideHubLog.log("jit", "\(appName) started (PID \(pid)); connection: \(status.title)")
         if status == .noPairingFile {
-            await onError("\(appName) is running without JIT: no pairing file yet. Finish \"Connect for JIT\" in setup (Settings ▸ SideHub Setup).")
+            SideHubLog.log("jit", "\(appName): no pairing file, running without JIT")
+            await onError("\(appName) is running without JIT: no pairing file yet. Add one in Settings ▸ Connection & JIT.")
             return
         }
         do {
-            try await SideHubJIT.enableJIT(pid: pid, bundleID: nil, appName: appName, script: scriptData)
+            try await SideHubJIT.enableJIT(pid: pid, bundleID: nil, appName: appName, script: scriptData,
+                                           log: { SideHubLog.log("jit", "\(appName): \($0)") })
             await MainActor.run { SideHubStatus.shared.lastJITResult = "JIT enabled for \(appName)" }
         } catch {
+            SideHubLog.log("jit", "\(appName): JIT failed: \(error.localizedDescription)")
             var message = "\(appName) is running, but JIT couldn't be enabled:\n\(error.localizedDescription)"
             if SideHubJIT.deviceNeedsJITScripts && scriptData == nil && SideHubJIT.bundledScript(forAppNamed: appName) == nil {
                 message += "\n\nOn this iPhone, Apple only allows JIT for apps that support StikDebug's JIT script (emulators and similar). Most apps don't need JIT and run fine without it."

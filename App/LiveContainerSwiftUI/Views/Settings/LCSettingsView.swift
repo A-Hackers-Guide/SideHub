@@ -84,7 +84,6 @@ struct LCSettingsView: View {
     var body: some View {
         NavigationView {
             Form {
-                SideHubSettingsSection()
                 if sharedModel.multiLCStatus != 2 {
                     Section{
                         if !certificateDataFound {

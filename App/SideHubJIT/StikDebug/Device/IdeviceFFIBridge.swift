@@ -1116,3 +1116,27 @@ extension JITEnableContext {
         }
     }
 }
+
+// SideHub: read the device UDID over the loopback tunnel (used to register the iPhone with Apple).
+extension JITEnableContext {
+    func deviceUDID() throws -> String {
+        try IdeviceBridge.withTunnelHandles(for: self) { adapter, handshake in
+            try IdeviceBridge.withConnectedClient(
+                fallback: "Failed to connect to lockdownd",
+                missingClientMessage: "Lockdownd client was not created",
+                connect: { lockdownd_connect_rsd(adapter, handshake, $0) },
+                cleanup: { lockdownd_client_free($0) }
+            ) { client in
+                var plist: plist_t?
+                defer { plist_free(plist) }
+                if let error = lockdownd_get_value(client, "UniqueDeviceID", nil, &plist) {
+                    throw IdeviceBridge.consumeFFIError(error, fallback: "Failed to read UDID")
+                }
+                guard let plist, let value = IdeviceBridge.string(from: plist_get_string_ptr(plist, nil)) else {
+                    throw SideHubError("The iPhone didn't report its UDID.")
+                }
+                return value
+            }
+        }
+    }
+}

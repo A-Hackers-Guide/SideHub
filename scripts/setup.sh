@@ -1,10 +1,8 @@
 #!/bin/bash
 # One-time SideHub setup on your Mac:
 #   1. finds your Apple Development Team ID (free Apple ID works)
-#   2. fetches the pinned upstream sources if missing
-#   3. builds SideStore (embedded into SideHub at build time)
-#   4. builds + installs SideHub Helper (menu bar, opens at login)
-#   5. opens the Xcode project so you can press Run with your iPhone selected
+#   2. builds + installs SideHub Helper (menu bar, opens at login)
+#   3. opens the Xcode project so you can press Run with your iPhone selected
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -33,24 +31,12 @@ fi
 printf 'DEVELOPMENT_TEAM = %s\n' "$TEAM" > SideHub.local.xcconfig
 bold "Team ID: $TEAM  →  SideHub bundle ID: com.sidehub.app.$TEAM"
 
-# 2. Sources
-if [ ! -d upstream/SideStore-LC ]; then
-  bold "Fetching upstream sources (pinned)…"
-  ./scripts/sync_upstream.sh --pinned
-fi
-
-# 3. SideStore
-if [ ! -d build/SideStore.xcarchive ]; then
-  bold "Building SideStore (first time takes a few minutes)…"
-  ./scripts/build_sidestore.sh
-fi
-
-# 4. Mac helper
+# 2. Mac helper
 bold "Building SideHub Helper…"
 ./scripts/build_mac_helper.sh
 open "$HOME/Applications/SideHub Helper.app"
 
-# 5. Xcode
+# 3. Xcode
 bold "Opening SideHub in Xcode."
 cat <<EOF
 
@@ -58,7 +44,7 @@ cat <<EOF
     • Scheme: LiveContainer (that's SideHub)   • Destination: your iPhone
     • Press Run (⌘R). First time: on the iPhone, Settings ▸ General ▸ VPN & Device Management ▸ trust your Apple ID,
       and Settings ▸ Privacy & Security ▸ Developer Mode ▸ On.
-    • SideHub opens its setup: Apple ID (SideStore) → VPN + pairing → Mac helper → auto-refresh.
+    • SideHub opens its setup: Apple ID → VPN + pairing → Mac helper → auto-refresh.
 
   Or let the helper do it: menu bar ▸ "Install SideHub on iPhone".
 EOF

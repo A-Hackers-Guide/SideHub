@@ -12,7 +12,8 @@ import SideHubJIT
 
 struct SideHubStatusCard: View {
     @ObservedObject var status = SideHubStatus.shared
-    @Binding var showSetup: Bool
+    @ObservedObject var account = SideHubAccount.shared
+    var openSettings: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -24,15 +25,24 @@ struct SideHubStatusCard: View {
             }
             HStack(spacing: 10) {
                 Button {
-                    LCUtils.openSideStore()
+                    if account.isSignedIn {
+                        Task { await SideHubRefresh.refreshIfNeeded(force: true, interactive: true) }
+                    } else {
+                        openSettings()
+                    }
                 } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 6) {
+                        if account.stage.isWorking { ProgressView().tint(.white) }
+                        else { Image(systemName: account.isSignedIn ? "arrow.clockwise" : "person.crop.circle.badge.plus") }
+                        Text(account.isSignedIn ? "Refresh" : "Sign In")
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!status.hasBuiltInSideStore)
+                .disabled(account.stage.isWorking)
 
                 Button {
+                    SideHubLog.log("jit", "Reconnect requested")
                     SideHubJIT.connect(reconnect: true)
                     status.refresh()
                 } label: {
@@ -42,11 +52,10 @@ struct SideHubStatusCard: View {
                 .buttonStyle(.bordered)
                 .disabled(!SideHubJIT.hasPairingFile)
 
-                Button { showSetup = true } label: {
-                    Image(systemName: "checklist")
-                }
-                .buttonStyle(.bordered)
-                .accessibilityLabel("Setup")
+            }
+            switch account.stage {
+            case .working, .failed: SideHubStageText(stage: account.stage)
+            default: EmptyView()
             }
             if let result = status.lastJITResult {
                 Text(result).font(.caption).foregroundStyle(.secondary)
@@ -112,7 +121,7 @@ struct SideHubAppGrid: View {
             pickingRestore = true
         } label: { Label("Restore saves…", systemImage: "externaldrive.badge.timemachine") }
         Divider()
-        Button { onSettings(app) } label: { Label("App settings", systemImage: "gearshape") }
+        Button { onSettings(app) } label: { Label("Options", systemImage: "slider.horizontal.3") }
     }
 
     /// Opening this URL (e.g. from a Shortcuts "Open URL" home-screen icon) launches the app through

@@ -1,6 +1,38 @@
 {
-  "originHash" : "feea1df358239d89db2a6299d8075eb59f31070248bd5808bb859af7411458bd",
+  "originHash" : "9c4d271aa48c9a0c58443e27be2b40a699d20ec9d8505506c5dc8b9515944486",
   "pins" : [
+    {
+      "identity" : "anisettekit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mahee96/AnisetteKit.git",
+      "state" : {
+        "revision" : "db8b41022697b6c19be8a5f01a1ce834145a2a26"
+      }
+    },
+    {
+      "identity" : "codesignkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mahee96/CodeSignKit.git",
+      "state" : {
+        "revision" : "d0c67710fda9a2646b9e829cb2cf443892728371"
+      }
+    },
+    {
+      "identity" : "gsacryptokit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/mahee96/GSACryptoKit.git",
+      "state" : {
+        "revision" : "eae2590eaf17fe98ce9c76b3ec2bd42b780eb123"
+      }
+    },
+    {
+      "identity" : "libdeflate",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/SideStore/libdeflate",
+      "state" : {
+        "revision" : "da6c7dae03b78dc71af973664575e4209786fbfe"
+      }
+    },
     {
       "identity" : "swift-asn1",
       "kind" : "remoteSourceControl",
@@ -8,6 +40,15 @@
       "state" : {
         "revision" : "9f542610331815e29cc3821d3b6f488db8715517",
         "version" : "1.6.0"
+      }
+    },
+    {
+      "identity" : "swift-crypto",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-crypto.git",
+      "state" : {
+        "revision" : "bb4ba815dab96d4edc1e0b86d7b9acf9ff973a84",
+        "version" : "4.3.1"
       }
     }
   ],

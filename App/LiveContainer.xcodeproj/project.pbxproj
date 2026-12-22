@@ -593,7 +593,7 @@
 				17413FC12D9C0BAE00F3F928 /* Embed Frameworks */,
 				17D4DA692D9C495E008E7396 /* Run Script */,
 				17CAE6202F230449008B1977 /* Embed ExtensionKit Extensions */,
-				5D1E0B0000000000000000B1 /* Embed SideStore */,
+				5D1E0B0000000000000000B1 /* Embed SideHub Resources */,
 			);
 			buildRules = (
 			);
@@ -842,7 +842,7 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
-		5D1E0B0000000000000000B1 /* Embed SideStore */ = {
+		5D1E0B0000000000000000B1 /* Embed SideHub Resources */ = {
 			isa = PBXShellScriptBuildPhase;
 			alwaysOutOfDate = 1;
 			buildActionMask = 2147483647;
@@ -850,12 +850,12 @@
 			);
 			inputPaths = (
 			);
-			name = "Embed SideStore";
+			name = "Embed SideHub Resources";
 			outputPaths = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${PROJECT_DIR}/../scripts/embed_sidestore.sh\"\n";
+			shellScript = "\"${PROJECT_DIR}/../scripts/embed_resources.sh\"\n";
 		};
 		17D4DA692D9C495E008E7396 /* Run Script */ = {
 			isa = PBXShellScriptBuildPhase;

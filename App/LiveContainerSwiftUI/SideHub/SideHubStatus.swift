@@ -2,7 +2,7 @@
 //  SideHubStatus.swift
 //  SideHub
 //
-//  Hub-wide state: signing expiry, JIT connection, SideStore certificate, Mac helper hand-off,
+//  Hub-wide state: signing expiry, JIT connection, signing certificate, Mac helper hand-off,
 //  expiry notifications. Everything persistent lives in the hub's own container, so it survives
 //  hub updates and re-signing (same bundle ID → same data container).
 //
@@ -23,8 +23,6 @@ final class SideHubStatus: ObservableObject {
     @Published private(set) var helperLastSeen: Date?
     @Published var lastJITResult: String?
     @Published var notice: String?
-
-    var hasBuiltInSideStore: Bool { UserDefaults.sideStoreExist() }
 
     /// Folder the Mac helper and the hub use to hand files to each other.
     static let exchangeURL = LCPath.docPath.appendingPathComponent("SideHub", isDirectory: true)
@@ -58,7 +56,8 @@ final class SideHubStatus: ObservableObject {
 
     func refresh(connect: Bool = false) {
         importFromInbox()
-        expiry = Self.readProvisioningExpiry()
+        // The later of the profile SideHub was installed with and the newest profiles SideHub installed itself.
+        expiry = [Self.readProvisioningExpiry(), SideHubAccount.shared.profilesExpiry].compactMap { $0 }.max()
         certificateReady = LCSharedUtils.certificatePassword() != nil
         helperLastSeen = Self.readHelperLastSeen()
         if connect { SideHubJIT.connect() }
@@ -162,7 +161,7 @@ final class SideHubStatus: ObservableObject {
             guard fire > Date() else { continue }
             let content = UNMutableNotificationContent()
             content.title = title
-            content.body = "Open SideHub and tap Refresh (or plug in near your Mac running SideHub Helper) to keep your apps working."
+            content.body = "Open SideHub with LocalDevVPN on — it refreshes itself. Your Mac's SideHub Helper also reinstalls it when it's nearby."
             content.sound = .default
             let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
             center.add(UNNotificationRequest(identifier: id, content: content,
@@ -170,32 +169,15 @@ final class SideHubStatus: ObservableObject {
         }
     }
 
-    // MARK: SideStore certificate (needed to run apps on iOS 26+)
+    // MARK: Signing certificate (LiveContainer signs the apps you add with it)
 
-    /// Imports the signing certificate the built-in SideStore saved after you signed in.
-    @discardableResult
-    func importCertificateFromBuiltInSideStore() -> String? {
-        func read(_ account: String) -> Data? {
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrAccount as String: account,
-                kSecReturnData as String: true,
-                kSecMatchLimit as String: kSecMatchLimitOne,
-                kSecAttrService as String: "com.kdt.livecontainer",   // where LiveContainer's SideStore fork stores it
-                kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            ]
-            var item: CFTypeRef?
-            return SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess ? item as? Data : nil
-        }
-        guard let cert = read("signingCertificate") else {
-            return "No certificate yet. Sign in inside SideStore first, then come back."
-        }
-        let password = read("signingCertificatePassword").flatMap { String(data: $0, encoding: .utf8) } ?? ""
-        LCUtils.appGroupUserDefault.set(cert, forKey: "LCCertificateData")
+    /// Stores the certificate made by SideHub's own Apple ID sign-in for LiveContainer's signer.
+    func installCertificate(p12: Data, password: String) {
+        LCUtils.appGroupUserDefault.set(p12, forKey: "LCCertificateData")
         LCUtils.appGroupUserDefault.set(password, forKey: "LCCertificatePassword")
         LCUtils.appGroupUserDefault.set(NSDate.now, forKey: "LCCertificateUpdateDate")
         certificateReady = true
-        writeStatusFile()
-        return nil
+        SideHubLog.log("signing", "Certificate handed to the app signer")
+        refresh()
     }
 }

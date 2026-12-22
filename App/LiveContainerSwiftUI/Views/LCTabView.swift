@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftUI
+import SideHubJIT
 
 struct LCTabView: View {
     @State var errorShow = false
@@ -23,29 +24,14 @@ struct LCTabView: View {
     
     var body: some View {
         TabView(selection: $sharedModel.selectedTab) {
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCSourcesView()
-                    .tabItem {
-                        Label("lc.tabView.sources".loc, systemImage: "books.vertical")
-                    }
-                    .tag(LCTabIdentifier.sources)
-            }
             LCAppListView()
                 .tabItem {
-                    Label("lc.tabView.apps".loc, systemImage: "square.stack.3d.up.fill")
+                    Label("Apps", systemImage: "square.grid.2x2.fill")
                 }
                 .tag(LCTabIdentifier.apps)
-            if DataManager.shared.model.multiLCStatus != 2 {
-                LCTweaksView()
-                    .tabItem{
-                        Label("lc.tabView.tweaks".loc, systemImage: "wrench.and.screwdriver")
-                    }
-                    .tag(LCTabIdentifier.tweaks)
-            }
-            
-            LCSettingsView()
+            SideHubSettingsView()
                 .tabItem {
-                    Label("lc.tabView.settings".loc, systemImage: "gearshape.fill")
+                    Label("Settings", systemImage: "gearshape.fill")
                 }
                 .tag(LCTabIdentifier.settings)
         }
@@ -115,6 +101,17 @@ struct LCTabView: View {
     }
     
     func dispatchURL(url: URL) {
+        if url.scheme?.lowercased() == "sidehub" {
+            // sidehub://refresh — for Siri, Shortcuts automations and the Mac helper
+            SideHubLog.log("refresh", "Opened \(url.absoluteString)")
+            if url.host?.lowercased() == "refresh" {
+                sharedModel.selectedTab = .apps
+                Task { await SideHubRefresh.refreshIfNeeded(force: true, interactive: true) }
+            } else if url.host?.lowercased() == "settings" {
+                sharedModel.selectedTab = .settings
+            }
+            return
+        }
         repeat {
             if url.isFileURL {
                 sharedModel.selectedTab = .apps
@@ -135,7 +132,7 @@ struct LCTabView: View {
             case "certificate":
                 sharedModel.selectedTab = .settings
             case "source":
-                sharedModel.selectedTab = .sources
+                sharedModel.selectedTab = .apps
             default:
                 return
             }

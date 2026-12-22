@@ -2,8 +2,8 @@
 //  SideHubSetupView.swift
 //  SideHub
 //
-//  First-run setup: Apple ID (via built-in SideStore) → VPN + pairing file (for JIT and
-//  on-device refresh) → Mac helper (optional) → auto-refresh & alerts.
+//  First-run setup: Apple ID → VPN + pairing file (for JIT and on-device refresh)
+//  → Mac helper (optional) → auto-refresh & alerts. All SideHub's own screens.
 //
 
 import SwiftUI
@@ -20,7 +20,6 @@ struct SideHubSetupView: View {
     @State private var pickingPairingFile = false
     @State private var message: String?
     @State private var notificationsOn = false
-    @State private var pairingPhase: SideHubPairing.Phase = .idle
 
     private let lastStep = 4
 
@@ -82,31 +81,18 @@ struct SideHubSetupView: View {
                 .font(.title.bold())
             bullet("shippingbox.fill", "Unlimited apps", "Apps run inside SideHub, so the 3-app limit doesn't apply. Their code and saves stay in SideHub's folder on this iPhone.")
             bullet("bolt.fill", "Tap to launch with JIT", "SideHub enables JIT itself with StikDebug's engine.")
-            bullet("arrow.clockwise", "Stays signed", "Built-in SideStore re-signs SideHub, plus Siri, Shortcuts, alerts and your Mac as backups.")
+            bullet("arrow.clockwise", "Stays signed", "SideHub signs in to Apple itself and renews its own signing, with alerts, Shortcuts and your Mac as backups.")
         }
     }
 
     private var appleID: some View {
         VStack(alignment: .leading, spacing: 16) {
             header("person.crop.circle.badge.checkmark", "Sign in with your Apple ID",
-                   "SideHub signs with a free Apple ID through its built-in SideStore. You type your Apple ID and password into SideStore's sign-in screen; they go to Apple, and SideHub never stores them.")
-            if status.hasBuiltInSideStore {
-                numbered(1, "Tap Open SideStore and sign in.")
-                numbered(2, "In SideStore, tap My Apps ▸ Refresh All once, so SideHub is re-signed with SideStore's certificate.")
-                numbered(3, "Come back and tap Import certificate.")
-                HStack {
-                    Button { LCUtils.openSideStore() } label: { Label("Open SideStore", systemImage: "arrow.up.forward.app") }
-                        .buttonStyle(.borderedProminent)
-                    Button {
-                        message = status.importCertificateFromBuiltInSideStore() ?? "Certificate imported ✓"
-                    } label: { Label("Import certificate", systemImage: "key.fill") }
-                        .buttonStyle(.bordered)
-                }
-            } else {
-                Text("This build doesn't include SideStore (run scripts/build_sidestore.sh on your Mac and rebuild). You can still import a certificate in Settings ▸ JIT-Less.")
-                    .foregroundStyle(.secondary)
+                   "A free Apple ID works. SideHub uses it to make its own signing certificate and keep itself and your apps signed. If LocalDevVPN isn't set up yet, sign-in still works; SideHub installs the profiles after the next step.")
+            if SideHubAccount.shared.isSignedIn {
+                checkRow(true, "Signed in", SideHubAccount.shared.appleID ?? "")
             }
-            checkRow(status.certificateReady, "Signing certificate", status.certificateReady ? "Ready" : "Not imported yet")
+            SideHubSignInForm()
         }
     }
 
@@ -123,7 +109,9 @@ struct SideHubSetupView: View {
                      ? "Create your pairing file right here (no computer needed), or pick one made with iloader on a computer."
                      : "Add your pairing file: make it with iloader on your Mac and send it with SideHub Helper (next step), or pick the file.")
             if SideHubPairing.isSupported {
-                onDevicePairing
+                SideHubPairingControls()
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
             }
             Button { pickingPairingFile = true } label: { Label("Choose pairing file", systemImage: "doc.badge.plus") }
                 .buttonStyle(.bordered)
@@ -139,49 +127,6 @@ struct SideHubSetupView: View {
             }
             checkRow(status.jit.isReady, "JIT", jitDetail)
         }
-    }
-
-    @ViewBuilder
-    private var onDevicePairing: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            switch pairingPhase {
-            case .idle, .failed:
-                Button {
-                    SideHubPairing.start()
-                } label: { Label("Pair this iPhone", systemImage: "iphone.radiowaves.left.and.right") }
-                    .buttonStyle(.borderedProminent)
-                if case .failed(let reason) = pairingPhase {
-                    Text(reason).font(.caption).foregroundStyle(.red)
-                }
-            case .waitingForSettings:
-                Text("Now open Settings ▸ Privacy & Security ▸ Developer Mode and tap \"Pair with SideHub\".")
-                    .font(.callout)
-                HStack {
-                    Button {
-                        if let url = URL(string: "App-prefs:") ?? URL(string: UIApplication.openSettingsURLString) {
-                            openURL(url)
-                            SideHubPairing.didOpenSettings()
-                        }
-                    } label: { Label("Open Settings", systemImage: "gear") }
-                        .buttonStyle(.borderedProminent)
-                    Button("Cancel", role: .cancel) { SideHubPairing.cancel() }
-                        .buttonStyle(.bordered)
-                }
-            case .confirming:
-                HStack { ProgressView(); Text("Confirming pairing…") }
-            case .success:
-                Label("Paired — pairing file saved", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
-        .onReceive(SideHubPairing.changes) { _ in
-            DispatchQueue.main.async {
-                pairingPhase = SideHubPairing.phase
-                if pairingPhase == .success { status.refresh(connect: true) }
-            }
-        }
-        .onAppear { pairingPhase = SideHubPairing.phase }
     }
 
     private var macHelper: some View {
@@ -204,7 +149,7 @@ struct SideHubSetupView: View {
     private var refreshAndAlerts: some View {
         VStack(alignment: .leading, spacing: 16) {
             header("clock.arrow.circlepath", "Keep it signed automatically",
-                   "A free Apple ID signs apps for 7 days. SideHub refreshes itself through SideStore; add these so it happens without you.")
+                   "A free Apple ID signs apps for 7 days. SideHub renews itself when you open it and in the background while LocalDevVPN is on. Add these as extra safety.")
             Toggle(isOn: $notificationsOn) {
                 VStack(alignment: .leading) {
                     Text("Expiry alerts")
@@ -216,8 +161,8 @@ struct SideHubSetupView: View {
             }
             Text("Daily auto-refresh with Shortcuts").font(.headline)
             numbered(1, "Shortcuts ▸ Automation ▸ + ▸ Time of Day (e.g. 3:00 AM, Daily) ▸ Run Immediately.")
-            numbered(2, "Add the action Refresh All Apps (SideHub). Keep LocalDevVPN on.")
-            numbered(3, "Or just say \"Hey Siri, Refresh All Apps\".")
+            numbered(2, "Add the action Open URL with sidehub://refresh. Keep LocalDevVPN on.")
+            numbered(3, "Name the shortcut \"Refresh SideHub\" to run it with Siri.")
             Button { openURL(URL(string: "shortcuts://")!) } label: { Label("Open Shortcuts", systemImage: "square.2.layers.3d") }
                 .buttonStyle(.bordered)
         }
@@ -249,6 +194,7 @@ struct SideHubSetupView: View {
 
     private func finish() {
         setupComplete = true
+        SideHubLog.log("app", "Setup finished")
         status.refresh(connect: true)
         dismiss()
     }

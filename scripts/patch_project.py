@@ -2,7 +2,7 @@
 """Apply SideHub's changes to the LiveContainer Xcode project (idempotent).
 
 - links the local SideHubJIT package (StikDebug engine) into LiveContainerSwiftUI
-- adds a Run Script phase to the LiveContainer app target that embeds SideStore
+- adds a Run Script phase to the LiveContainer app target that copies SideHub resources (JIT scripts)
 - raises the iOS deployment target to 17.4 (StikDebug's JIT needs 17.4+)
 """
 import re
@@ -69,24 +69,24 @@ if "SideHubJIT" not in s:
     )
     assert s.count("SideHubJIT") >= 8, "package wiring failed"
 
-if "Embed SideStore" not in s:
+if "Embed SideHub Resources" not in s:
     PH = "5D1E0B0000000000000000B1"
     # find the LiveContainer application target and append a build phase
     m = re.search(r"(\t\t(\w{24}) /\* LiveContainer \*/ = \{\n\t\t\tisa = PBXNativeTarget;.*?buildPhases = \(\n)(.*?)(\t\t\t\);)", s, re.S)
     assert m, "LiveContainer target not found"
-    s = s[: m.end(3)] + f"\t\t\t\t{PH} /* Embed SideStore */,\n" + s[m.end(3):]
+    s = s[: m.end(3)] + f"\t\t\t\t{PH} /* Embed SideHub Resources */,\n" + s[m.end(3):]
     script = (
-        f"\t\t{PH} /* Embed SideStore */ = {{\n"
+        f"\t\t{PH} /* Embed SideHub Resources */ = {{\n"
         "\t\t\tisa = PBXShellScriptBuildPhase;\n"
         "\t\t\talwaysOutOfDate = 1;\n"
         "\t\t\tbuildActionMask = 2147483647;\n"
         "\t\t\tfiles = (\n\t\t\t);\n"
         "\t\t\tinputPaths = (\n\t\t\t);\n"
-        "\t\t\tname = \"Embed SideStore\";\n"
+        "\t\t\tname = \"Embed SideHub Resources\";\n"
         "\t\t\toutputPaths = (\n\t\t\t);\n"
         "\t\t\trunOnlyForDeploymentPostprocessing = 0;\n"
         "\t\t\tshellPath = /bin/sh;\n"
-        "\t\t\tshellScript = \"\\\"${PROJECT_DIR}/../scripts/embed_sidestore.sh\\\"\\n\";\n"
+        "\t\t\tshellScript = \"\\\"${PROJECT_DIR}/../scripts/embed_resources.sh\\\"\\n\";\n"
         "\t\t};\n"
     )
     s = s.replace("/* Begin PBXShellScriptBuildPhase section */\n",
