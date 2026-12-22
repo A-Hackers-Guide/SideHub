@@ -17,6 +17,12 @@
 @property(nonatomic) bool isAppTerminationRequested;
 @end
 
+// SideHub: apps open edge to edge with no window bar, border or dock (Settings ▸ Apps ▸ Full screen).
+static BOOL SHFullScreenApps(void) {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:@"SHFullScreenApps"];
+    return value ? [value boolValue] : YES;
+}
+
 @implementation DecoratedAppSceneViewController
 - (instancetype)initWindowName:(NSString*)windowName bundleId:(NSString*)bundleId dataUUID:(NSString*)dataUUID rootVC:(UIViewController*)rootVC {
     self = [super initWithNibName:nil bundle:nil];
@@ -26,7 +32,7 @@
     
     _dataUUID = dataUUID;
     _scaleRatio = 1.0;
-    _isMaximized = [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
+    _isMaximized = SHFullScreenApps() || [NSUserDefaults.lcUserDefaults boolForKey:@"LCLaunchMultitaskMaximized"];
     _appSceneVC = [[AppSceneViewController alloc] initWithBundleId:bundleId dataUUID:dataUUID delegate:self];
     self.title = windowName;
     [self setupDecoratedView];
@@ -119,7 +125,7 @@
     
     self.view.axis = UILayoutConstraintAxisVertical;
     self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.view.layer.cornerRadius = 10;
+    self.view.layer.cornerRadius = SHFullScreenApps() ? 0 : 10;
     self.view.layer.masksToBounds = YES;
 
     self.navigationBar = navigationBar;
@@ -147,6 +153,16 @@
     moveGesture.minimumNumberOfTouches = 1;
     moveGesture.maximumNumberOfTouches = 1;
     [self.navigationBar addGestureRecognizer:moveGesture];
+
+    if (SHFullScreenApps()) {
+        // Nothing floats over a full-screen app. Hold with three fingers to close it.
+        UILongPressGestureRecognizer *exitGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(sideHubExitGesture:)];
+        exitGesture.numberOfTouchesRequired = 3;
+        exitGesture.minimumPressDuration = 0.8;
+        exitGesture.cancelsTouchesInView = NO;
+        exitGesture.delaysTouchesBegan = NO;
+        [self.view addGestureRecognizer:exitGesture];
+    }
 
     // Resize handle (idea stolen from Notes debugging window)
     UIPanGestureRecognizer *resizeGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)];
@@ -239,6 +255,20 @@
     }];
 }
 
+- (void)sideHubExitGesture:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Close %@?", self.title ?: @"app"]
+                                                                   message:@"Its data stays in SideHub."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [self closeWindow];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Keep Playing" style:UIAlertActionStyleCancel handler:nil]];
+    UIViewController *presenter = self.view.window.rootViewController;
+    while (presenter.presentedViewController) presenter = presenter.presentedViewController;
+    [presenter presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)closeWindow {
     _isAppTerminationRequested = true;
     if([_appSceneVC isAppRunning]) {
@@ -324,7 +354,7 @@
 }
 
 - (void)appSceneVCAppDidExit:(AppSceneViewController*)vc {
-    BOOL skipTerminationScreen = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
+    BOOL skipTerminationScreen = SHFullScreenApps() || [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
     if(isManual || skipTerminationScreen) {
         
@@ -491,7 +521,7 @@
     [self.view layoutIfNeeded];
     [UIView animateWithDuration:0.3 animations:^{
         BOOL bottomWindowBar = [NSUserDefaults.lcSharedDefaults boolForKey:@"LCMultitaskBottomWindowBar"];
-        BOOL hideWindowBar = MultitaskDockManager.shared.isCollapsed && self.isMaximized;
+        BOOL hideWindowBar = (MultitaskDockManager.shared.isCollapsed || SHFullScreenApps()) && self.isMaximized;
         CGFloat navBarHeight = hideWindowBar ? 0 : 44;
         self.navigationBar.alpha = hideWindowBar ? 0 : 1;
         self.navigationBar.hidden = hideWindowBar;

@@ -13,6 +13,7 @@ struct SideHubSettingsView: View {
     @ObservedObject private var status = SideHubStatus.shared
     @ObservedObject private var account = SideHubAccount.shared
     @AppStorage("SHJITByDefault") private var jitByDefault = true
+    @AppStorage("SHFullScreenApps") private var fullScreenApps = true
     @AppStorage(SideHubLog.enabledKey) private var loggingOn = true
     @AppStorage(SideHubRefresh.autoKey) private var autoRefresh = true
     @AppStorage("SHExpiryAlerts") private var expiryAlerts = false
@@ -131,6 +132,7 @@ struct SideHubSettingsView: View {
                 Label("Get LocalDevVPN", systemImage: "arrow.down.app")
             }
             Toggle(isOn: $jitByDefault) { Label("New apps launch with JIT", systemImage: "bolt.badge.automatic") }
+            Toggle(isOn: $fullScreenApps) { Label("Open apps full screen", systemImage: "arrow.up.left.and.arrow.down.right") }
             if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
         } header: {
             Text("Connection & JIT")
@@ -138,6 +140,7 @@ struct SideHubSettingsView: View {
             Text(SideHubJIT.deviceNeedsJITScripts
                  ? "Turn on LocalDevVPN, then SideHub connects to this iPhone's developer services by itself. This iPhone needs StikDebug JIT scripts, which SideHub picks automatically for supported apps such as emulators."
                  : "Turn on LocalDevVPN, then SideHub connects to this iPhone's developer services by itself.")
+            + Text(fullScreenApps ? "\n\nFull-screen apps have no buttons over them. To close one, hold three fingers on the screen." : "")
         }
     }
 

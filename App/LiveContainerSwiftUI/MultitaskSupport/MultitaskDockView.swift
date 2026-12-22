@@ -805,6 +805,8 @@ class AppInfoProvider {
     
     // MARK: - Multitask Mode Check
     private func isDockEnabled() -> Bool {
+        // SideHub full-screen apps: no dock floating over the app.
+        if UserDefaults.standard.object(forKey: "SHFullScreenApps") as? Bool ?? true { return false }
         let multitaskMode = MultitaskMode(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCMultitaskMode")) ?? .virtualWindow
         return multitaskMode == .virtualWindow
     }
