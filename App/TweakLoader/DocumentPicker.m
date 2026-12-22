@@ -18,7 +18,10 @@ static void NSFMGuestHooksInit() {
         swizzle(NSURL.class, @selector(startAccessingSecurityScopedResource), @selector(hook_startAccessingSecurityScopedResource));
         swizzle(UIDocumentPickerViewController.class, @selector(setAllowsMultipleSelection:), @selector(hook_setAllowsMultipleSelection:));
     }
-    if ([NSUserDefaults.guestAppInfo[@"fixFilePickerNew"] boolValue] || NSUserDefaults.isSideStore) {
+    // SideHub: on unless turned off for this app. Without it the picker identifies itself as the
+    // guest app (not installed on iOS), so iCloud Drive refuses to open folders such as Downloads.
+    id fixNew = NSUserDefaults.guestAppInfo[@"fixFilePickerNew"];
+    if (fixNew == nil || [fixNew boolValue] || NSUserDefaults.isSideStore) {
         swizzle(DOCConfiguration.class, @selector(setHostIdentifier:), @selector(hook_setHostIdentifier:));
     }
 

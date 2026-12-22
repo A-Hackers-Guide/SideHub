@@ -63,7 +63,7 @@ struct SideHubAppOptionsView: View {
                 }
 
                 Section {
-                    Toggle("Fix file picker", isOn: $model.uiFixFilePickerNew)
+                    Toggle("Fix file picker (iCloud Drive)", isOn: $model.uiFixFilePickerNew)
                     Toggle("Fix local notifications", isOn: $model.uiFixLocalNotification)
                     Toggle("Fix background tasks", isOn: $model.uiFixBackgroundTaskIdentifiers)
                     Toggle("Pretend to be built for this iOS", isOn: $model.uiSpoofSDKVersion)

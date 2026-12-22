@@ -628,7 +628,7 @@
     if(_info[@"fixFilePickerNew"] != nil) {
         return [_info[@"fixFilePickerNew"] boolValue];
     } else {
-        return NO;
+        return YES; // SideHub: on by default so iCloud Drive folders open in every app's file picker
     }
 }
 
