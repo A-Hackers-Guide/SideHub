@@ -246,16 +246,22 @@ public final class SideHubAccount: ObservableObject {
         stage = .working("Contacting Apple…")
         let servers = await anisetteServers()
         let start = servers.firstIndex(where: { $0.absoluteString == UserDefaults.standard.string(forKey: Keys.lastAnisette) }) ?? 0
-        let attempts = min(servers.count, 6)
+        let quickTries = min(servers.count, 6)
+        let attempts = servers.count   // after the quick tries, every other server is a last resort
         var lastError: Error?
         var authResult: AuthSession?
         // Apple sometimes answers "503 Service Temporarily Unavailable" for sign-in data from a busy or
         // distrusted anisette server. Wrong passwords and other real errors stop right away.
         for attempt in 0..<attempts {
             let server = servers[(start + attempt) % servers.count]
+            if attempt == quickTries {
+                log("First \(quickTries) servers failed; trying the other \(servers.count - quickTries) as a last resort")
+            }
             do {
                 let anisette = try await fetchAnisette(from: server)
-                stage = .working(attempt == 0 ? "Signing in…" : "Signing in (try \(attempt + 1))…")
+                stage = .working(attempt == 0 ? "Signing in…"
+                                 : attempt < quickTries ? "Signing in (try \(attempt + 1))…"
+                                 : "Signing in (last resort \(attempt + 1) of \(servers.count))…")
                 authResult = try await portal.authenticate(
                     appleID: appleID, password: password, anisetteData: anisette,
                     xcodeVersion: xcodeVersion,
@@ -448,8 +454,22 @@ public final class SideHubAccount: ObservableObject {
 
     private func fetchAnisetteWithFailover() async throws -> AnisetteData {
         var lastError: Error?
-        for server in await anisetteServers().prefix(4) {
-            do { return try await fetchAnisette(from: server) } catch { lastError = error }
+        // The server that worked last goes first; after 4 quick tries, every other server is a last resort.
+        var servers = await anisetteServers()
+        if let last = UserDefaults.standard.string(forKey: Keys.lastAnisette),
+           let i = servers.firstIndex(where: { $0.absoluteString == last }) {
+            servers.insert(servers.remove(at: i), at: 0)
+        }
+        let quickTries = min(servers.count, 4)
+        for (i, server) in servers.enumerated() {
+            if i == quickTries {
+                log("First \(quickTries) sign-in data servers failed; trying the other \(servers.count - quickTries) as a last resort")
+            }
+            do {
+                let data = try await fetchAnisette(from: server)
+                UserDefaults.standard.set(server.absoluteString, forKey: Keys.lastAnisette)
+                return data
+            } catch { lastError = error }
         }
         throw lastError ?? SideHubError("No sign-in data server answered.")
     }
