@@ -126,3 +126,42 @@ public enum SideHubJIT {
         }
     }
 }
+
+// MARK: - On-device pairing (iOS 27+): make the pairing file on the iPhone itself, no computer.
+
+@MainActor
+public enum SideHubPairing {
+    public static var isSupported: Bool {
+        if #available(iOS 27.0, *) { return true } else { return false }
+    }
+
+    public enum Phase: Equatable {
+        case idle, waitingForSettings, confirming, success, failed(String)
+    }
+
+    public static var phase: Phase {
+        switch OnDevicePairingService.shared.phase {
+        case .idle: return .idle
+        case .discovering: return .waitingForSettings
+        case .waiting, .appleTVPIN: return .confirming
+        case .success: return .success
+        case .failed(let message): return .failed(message)
+        }
+    }
+
+    public static var changes: AnyPublisher<Void, Never> {
+        OnDevicePairingService.shared.objectWillChange.map { _ in () }
+            .receive(on: DispatchQueue.main).eraseToAnyPublisher()
+    }
+
+    /// Advertises this iPhone for pairing; then the user taps "Pair with SideHub" in
+    /// Settings ▸ Privacy & Security ▸ Developer Mode. The file is saved automatically.
+    public static func start() {
+        let service = OnDevicePairingService.shared
+        if case .idle = service.phase {} else { service.reset() }
+        service.start(discoverAppleTVs: false, advertisePhone: true)
+    }
+
+    public static func didOpenSettings() { OnDevicePairingService.shared.didOpenPairingSettings() }
+    public static func cancel() { OnDevicePairingService.shared.cancel() }
+}

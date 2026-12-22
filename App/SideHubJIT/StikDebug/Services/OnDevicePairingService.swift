@@ -51,7 +51,7 @@ final class OnDevicePairingService: ObservableObject {
     private var keepAliveRunning = false
     private var pairingActivity: KeepAliveLiveActivity.Session?
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
-    let hostname = "StikDebug"
+    let hostname = "SideHub"
 
     private init() {
         appleTVDiscovery.onUpdate = { [weak self] devices in

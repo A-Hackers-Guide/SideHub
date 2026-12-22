@@ -152,6 +152,9 @@
 		<string>_stikpairprobe._tcp</string>
 		<string>_flux._udp</string>
 		<string>_dicom._tcp</string>
+		<string>_remotepairing-manual-pairing._tcp</string>
+		<string>_stikdebug._tcp</string>
+		<string>_stikdebug._udp</string>
 	</array>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>The guest app is requesting for this permission.</string>

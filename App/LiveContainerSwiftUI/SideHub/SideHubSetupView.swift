@@ -20,6 +20,7 @@ struct SideHubSetupView: View {
     @State private var pickingPairingFile = false
     @State private var message: String?
     @State private var notificationsOn = false
+    @State private var pairingPhase: SideHubPairing.Phase = .idle
 
     private let lastStep = 4
 
@@ -118,7 +119,12 @@ struct SideHubSetupView: View {
                 Label("Get LocalDevVPN", systemImage: "arrow.down.app")
             }
             .buttonStyle(.bordered)
-            numbered(2, "Add your pairing file: send it from SideHub Helper on your Mac (next step), or pick the file.")
+            numbered(2, SideHubPairing.isSupported
+                     ? "Create your pairing file right here (no computer needed), or pick one made with iloader on a computer."
+                     : "Add your pairing file: make it with iloader on your Mac and send it with SideHub Helper (next step), or pick the file.")
+            if SideHubPairing.isSupported {
+                onDevicePairing
+            }
             Button { pickingPairingFile = true } label: { Label("Choose pairing file", systemImage: "doc.badge.plus") }
                 .buttonStyle(.bordered)
             numbered(3, "Test the connection.")
@@ -135,11 +141,54 @@ struct SideHubSetupView: View {
         }
     }
 
+    @ViewBuilder
+    private var onDevicePairing: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch pairingPhase {
+            case .idle, .failed:
+                Button {
+                    SideHubPairing.start()
+                } label: { Label("Pair this iPhone", systemImage: "iphone.radiowaves.left.and.right") }
+                    .buttonStyle(.borderedProminent)
+                if case .failed(let reason) = pairingPhase {
+                    Text(reason).font(.caption).foregroundStyle(.red)
+                }
+            case .waitingForSettings:
+                Text("Now open Settings ▸ Privacy & Security ▸ Developer Mode and tap \"Pair with SideHub\".")
+                    .font(.callout)
+                HStack {
+                    Button {
+                        if let url = URL(string: "App-prefs:") ?? URL(string: UIApplication.openSettingsURLString) {
+                            openURL(url)
+                            SideHubPairing.didOpenSettings()
+                        }
+                    } label: { Label("Open Settings", systemImage: "gear") }
+                        .buttonStyle(.borderedProminent)
+                    Button("Cancel", role: .cancel) { SideHubPairing.cancel() }
+                        .buttonStyle(.bordered)
+                }
+            case .confirming:
+                HStack { ProgressView(); Text("Confirming pairing…") }
+            case .success:
+                Label("Paired — pairing file saved", systemImage: "checkmark.seal.fill").foregroundStyle(.green)
+            }
+        }
+        .padding(12)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
+        .onReceive(SideHubPairing.changes) { _ in
+            DispatchQueue.main.async {
+                pairingPhase = SideHubPairing.phase
+                if pairingPhase == .success { status.refresh(connect: true) }
+            }
+        }
+        .onAppear { pairingPhase = SideHubPairing.phase }
+    }
+
     private var macHelper: some View {
         VStack(alignment: .leading, spacing: 16) {
             header("laptopcomputer.and.iphone", "Connect your Mac (optional)",
                    "SideHub Helper lives in your Mac's menu bar and opens at login. It makes your pairing file, sends it here, warns you before SideHub expires, and can reinstall SideHub over USB or Wi-Fi if it ever does.")
-            numbered(1, "On your Mac, open SideHub Helper (built with scripts/build_mac_helper.sh).")
+            numbered(1, "On your Mac, open SideHub Helper (installed by scripts/setup.sh).")
             numbered(2, "Plug this iPhone in once, tap Trust, and keep it unlocked.")
             numbered(3, "In the helper's menu, choose Send Pairing File to iPhone.")
             Button { status.refresh(connect: true); message = status.notice ?? (SideHubJIT.hasPairingFile ? "Pairing file found ✓" : "Nothing received yet") } label: {
@@ -162,7 +211,7 @@ struct SideHubSetupView: View {
                     Text("Reminders 2 days, 1 day and 2 hours before expiry").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            .onChange(of: notificationsOn) { on in
+            .onChange(of: notificationsOn) { _, on in
                 if on { Task { notificationsOn = await status.requestNotificationPermission() } }
             }
             Text("Daily auto-refresh with Shortcuts").font(.headline)
