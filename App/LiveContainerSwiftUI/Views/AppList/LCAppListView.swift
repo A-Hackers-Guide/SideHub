@@ -516,6 +516,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             guard let key = app.appInfo.relativeBundlePath, !decided.contains(key) else { continue }
             app.uiIsJITNeeded = true
             decided.insert(key)
+            SideHubLog.log("apps", "JIT turned on for \(app.appInfo.displayName() ?? key)")
         }
         UserDefaults.standard.set(Array(decided), forKey: "SHJITDecidedApps")
     }
@@ -774,6 +775,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }, forceSign: false)
         })
         
+        SideHubLog.log("apps", "Installed \(finalNewApp.displayName() ?? "app") (\(finalNewApp.bundleIdentifier() ?? "?")); signing: \(signSuccess ? "ok" : "failed")\(signError.map { " – \($0)" } ?? "")")
         // we leave it unsigned even if signing failed
         if let signError {
             if signSuccess {
@@ -807,6 +809,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             } else {
                 let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
                 sharedModel.apps.append(newAppModel)
+                applySideHubJITDefault()
                 
                 // add url schemes
                 if let urlSchemes = finalNewApp.urlSchemes(), urlSchemes.count > 0 {
