@@ -87,6 +87,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     @AppStorage("SHJITByDefault") private var jitByDefault = true
     @AppStorage("SHSetupComplete") private var setupComplete = false
     @State private var showSideHubSetup = false
+    @State private var showSideHubPermissions = false
     @State private var sideHubOptionsApp: LCAppModel?
     
     @ObservedObject var searchContext: SearchContext = SearchContext()
@@ -392,8 +393,13 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 SideHubAppOptionsView(model: app, onDeleted: { sideHubOptionsApp = nil })
             }
         }
-        .fullScreenCover(isPresented: $showSideHubSetup) {
+        .fullScreenCover(isPresented: $showSideHubSetup, onDismiss: {
+            if !UserDefaults.standard.bool(forKey: SideHubPermissions.askedKey) { showSideHubPermissions = true }
+        }) {
             SideHubSetupView()
+        }
+        .sheet(isPresented: $showSideHubPermissions) {
+            NavigationStack { SideHubPermissionsView() }
         }
         .sheet(isPresented: $helpPresent) {
             LCHelpView(isPresent: $helpPresent)
@@ -498,6 +504,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         SideHubStatus.shared.start()
         SideHubLog.log("app", "SideHub \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") opened on iOS \(UIDevice.current.systemVersion)")
         if !setupComplete { showSideHubSetup = true }
+        else if !UserDefaults.standard.bool(forKey: SideHubPermissions.askedKey) { showSideHubPermissions = true }
         Task { await SideHubRefresh.refreshIfNeeded(interactive: false) }
         for app in sharedModel.hiddenApps {
             app.delegate = self

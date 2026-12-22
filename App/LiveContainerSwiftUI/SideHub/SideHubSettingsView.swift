@@ -215,6 +215,11 @@ struct SideHubSettingsView: View {
                 }
             }
             .disabled(backingUp)
+            NavigationLink {
+                SideHubPermissionsView(showsDone: false)
+            } label: {
+                Label("Permissions for All Apps", systemImage: "checkmark.shield")
+            }
         } header: {
             Text("Data")
         } footer: {
