@@ -149,7 +149,7 @@ struct SideHubSettingsView: View {
             Text(SideHubJIT.deviceNeedsJITScripts
                  ? "Turn on LocalDevVPN, then SideHub connects to this iPhone's developer services by itself. This iPhone only gives JIT to apps with a JIT script, which SideHub picks automatically for supported apps such as emulators."
                  : "Turn on LocalDevVPN, then SideHub connects to this iPhone's developer services by itself.")
-            + Text(fullScreenApps ? "\n\nFull-screen apps have no buttons over them. To get back to SideHub, press and hold the SideHub icon on the Home Screen and choose Back to SideHub (or Close). The app keeps running with JIT; tap it in SideHub to return." : "")
+            + Text(fullScreenApps ? "\n\nFull-screen apps have no buttons over them. Tap with five fingers to close one. To leave it running, press and hold the SideHub icon on the Home Screen and choose Back to SideHub. The app keeps running with JIT; tap it in SideHub to return." : "")
         }
     }
 

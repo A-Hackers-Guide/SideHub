@@ -7,6 +7,7 @@
 #import "VirtualWindowsHostView.h"
 #import "../../LiveContainer/Localization.h"
 #import "utils.h"
+#include <notify.h>
 
 @interface DecoratedAppSceneViewController()
 @property(nonatomic) NSArray* activatedVerticalConstraints;
@@ -15,6 +16,7 @@
 @property(nonatomic) CGRect originalFrame;
 @property(nonatomic) UIBarButtonItem *maximizeButton;
 @property(nonatomic) bool isAppTerminationRequested;
+@property(nonatomic) int closeNotifyToken;
 @end
 
 // SideHub: apps open edge to edge with no window bar, border or dock (Settings ▸ Apps ▸ Full screen).
@@ -38,6 +40,16 @@ static BOOL SHFullScreenApps(void) {
     [self setupDecoratedView];
     
     [MultitaskDockManager.shared addRunningApp:windowName appUUID:dataUUID view:self.view];
+
+    // SideHub: the app reports a five-finger tap (it gets the touches, not this window).
+    __weak typeof(self) closeSelf = self;
+    NSString *closeName = [@"com.sidehub.close." stringByAppendingString:dataUUID];
+    notify_register_dispatch(closeName.UTF8String, &_closeNotifyToken, dispatch_get_main_queue(), ^(int token) {
+        __strong typeof(closeSelf) strongSelf = closeSelf;
+        if (!strongSelf || strongSelf.isAppTerminationRequested) return;
+        NSLog(@"[SideHub] %@: five-finger tap, closing", strongSelf.title);
+        [strongSelf closeWindow];
+    });
     
     NSArray *menuItems = @[
         [UIAction actionWithTitle:@"lc.multitask.copyPid".loc image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(UIAction * _Nonnull action) {
@@ -154,15 +166,6 @@ static BOOL SHFullScreenApps(void) {
     moveGesture.maximumNumberOfTouches = 1;
     [self.navigationBar addGestureRecognizer:moveGesture];
 
-    if (SHFullScreenApps()) {
-        // Nothing floats over a full-screen app. Hold with three fingers to close it.
-        UILongPressGestureRecognizer *exitGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(sideHubExitGesture:)];
-        exitGesture.numberOfTouchesRequired = 3;
-        exitGesture.minimumPressDuration = 0.8;
-        exitGesture.cancelsTouchesInView = NO;
-        exitGesture.delaysTouchesBegan = NO;
-        [self.view addGestureRecognizer:exitGesture];
-    }
 
     // Resize handle (idea stolen from Notes debugging window)
     UIPanGestureRecognizer *resizeGesture = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(resizeWindow:)];
@@ -253,20 +256,6 @@ static BOOL SHFullScreenApps(void) {
             settings.safeAreaInsetsPortrait = UIEdgeInsetsZero;
         }
     }];
-}
-
-- (void)sideHubExitGesture:(UILongPressGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateBegan) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Close %@?", self.title ?: @"app"]
-                                                                   message:@"Its data stays in SideHub."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-        [self closeWindow];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Keep Playing" style:UIAlertActionStyleCancel handler:nil]];
-    UIViewController *presenter = self.view.window.rootViewController;
-    while (presenter.presentedViewController) presenter = presenter.presentedViewController;
-    [presenter presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)closeWindow {
@@ -361,6 +350,7 @@ static BOOL SHFullScreenApps(void) {
     }
     BOOL skipTerminationScreen = SHFullScreenApps() || [NSUserDefaults.lcSharedDefaults boolForKey:@"LCSkipTerminatedScreen"];
     BOOL isManual = _isAppTerminationRequested;
+    if (_closeNotifyToken) { notify_cancel(_closeNotifyToken); _closeNotifyToken = 0; }
     if(isManual || skipTerminationScreen) {
         
         MultitaskDockManager *dock = [MultitaskDockManager shared];

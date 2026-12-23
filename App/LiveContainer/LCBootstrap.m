@@ -13,6 +13,7 @@
 #include <execinfo.h>
 #include <signal.h>
 #include <sys/mman.h>
+#include <notify.h>
 #include <stdlib.h>
 #include "../litehook/src/litehook.h"
 #import "Tweaks/Tweaks.h"
@@ -332,6 +333,42 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
 // SideHub play stats for apps running in SideHub's own process (multitask windows are counted by
 // MultitaskManager). Counts the launch, then updates a "last seen" time every 30 s while the app runs;
 // SideHub adds the session to the app's play time the next time its own screen opens.
+// SideHub: five fingers on the screen closes the app. Touches go to the app's own process, so the
+// app (not SideHub's window around it) has to notice them. In multitask mode SideHub is told through a
+// Darwin notification and closes the window; in the classic mode the app is SideHub's process, so it exits.
+static NSString *SHFiveFingerCloseContainer;
+static BOOL SHFiveFingerFired;
+static void (*SHOrigSendEvent)(id, SEL, UIEvent *);
+static void SHSendEvent(id self, SEL _cmd, UIEvent *event) {
+    if (event.type == UIEventTypeTouches) {
+        NSUInteger down = 0;
+        for (UITouch *touch in event.allTouches) {
+            if (touch.phase != UITouchPhaseEnded && touch.phase != UITouchPhaseCancelled) down++;
+        }
+        if (down == 0) {
+            SHFiveFingerFired = NO;
+        } else if (down >= 5 && !SHFiveFingerFired) {
+            SHFiveFingerFired = YES;
+            NSLog(@"[SideHub] Five-finger tap: closing");
+            if (isLiveProcess) {
+                NSString *name = [@"com.sidehub.close." stringByAppendingString:SHFiveFingerCloseContainer];
+                notify_post(name.UTF8String);
+            } else {
+                exit(0);
+            }
+        }
+    }
+    SHOrigSendEvent(self, _cmd, event);
+}
+
+static void SHInstallFiveFingerClose(NSString *container) {
+    if (container.length == 0 || SHOrigSendEvent) return;
+    SHFiveFingerCloseContainer = [container copy];
+    Method method = class_getInstanceMethod(UIApplication.class, @selector(sendEvent:));
+    if (!method) return;
+    SHOrigSendEvent = (void (*)(id, SEL, UIEvent *))method_setImplementation(method, (IMP)SHSendEvent);
+}
+
 static void SHRecordGuestSession(NSString *container) {
     if (isLiveProcess || container.length == 0) return;
     NSMutableDictionary *counts = [[lcUserDefaults dictionaryForKey:@"SHPlaySessions"] mutableCopy] ?: [NSMutableDictionary new];
@@ -586,6 +623,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     
     [LCSharedUtils setContainerUsingByLC:lcAppUrlScheme folderName:dataUUID auditToken:0];
     SHRecordGuestSession(dataUUID);
+    SHInstallFiveFingerClose(dataUUID);
 
     // Overwrite NSBundle
     overwriteMainNSBundle(appBundle);
