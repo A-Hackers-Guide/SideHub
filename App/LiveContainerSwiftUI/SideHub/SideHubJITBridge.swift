@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import UIKit
 import UserNotifications
 import SideHubJIT
 
@@ -76,31 +77,59 @@ enum SideHubJITBridge {
 
     /// On cellular, iOS hides the debug service. Ask for Airplane Mode, wait for it, then retry JIT for
     /// the app that is already running, so the user doesn't have to relaunch anything.
+    /// One shared wait serves every app launched meanwhile; each then retries only if it is still running.
+    @MainActor private static var offCellularWait: Task<Bool, Never>?
+
     private static func finishOnAirplaneMode(pid: Int, appName: String, script: Data?,
                                              onError: @MainActor (String) -> Void) async {
         SideHubLog.log("jit", "\(appName): on cellular; waiting for Airplane Mode to finish JIT")
-        await notify("Turn on Airplane Mode", "Keep LocalDevVPN on. SideHub will turn on JIT for \(appName) by itself as soon as Airplane Mode is on.")
-        await onError("Turn on Airplane Mode now (swipe down from the top right, tap the airplane). Keep LocalDevVPN on.\n\nSideHub is waiting and will turn on JIT for \(appName) by itself. You don't need to reopen it.")
-        guard await SideHubJIT.waitUntilOffCellular(timeout: 120) else {
-            SideHubLog.log("jit", "\(appName): Airplane Mode wasn't turned on within 2 minutes; running without JIT")
+        let wait: Task<Bool, Never> = await MainActor.run {
+            if let running = offCellularWait { return running }
+            let task = Task { await SideHubJIT.waitUntilOffCellular(timeout: 180) }
+            offCellularWait = task
+            return task
+        }
+        await tell("Turn on Airplane Mode",
+                   "Keep LocalDevVPN on. SideHub will turn on JIT for \(appName) by itself as soon as Airplane Mode is on. You don't need to reopen it.",
+                   onError: onError)
+        let offCellular = await wait.value
+        await MainActor.run { if offCellularWait == wait { offCellularWait = nil } }
+        guard offCellular else {
+            SideHubLog.log("jit", "\(appName): Airplane Mode wasn't turned on within 3 minutes; running without JIT")
             await MainActor.run { SideHubStatus.shared.lastJITResult = "\(appName) ran without JIT (on cellular)" }
+            await notify("JIT wasn't turned on for \(appName)", "Airplane Mode wasn't turned on in time. Close \(appName), turn on Airplane Mode, then open it again.")
+            return
+        }
+        guard isRunning(pid) else {
+            SideHubLog.log("jit", "\(appName) closed while waiting for Airplane Mode")
             return
         }
         SideHubLog.log("jit", "\(appName): off cellular now; retrying JIT")
-        try? await Task.sleep(nanoseconds: 2_000_000_000)   // let LocalDevVPN settle on the new route
-        await MainActor.run { SideHubJIT.connect(reconnect: true) }
+        // The tunnel restarts by itself on the network change; give LocalDevVPN a moment on the new route.
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        await MainActor.run { SideHubJIT.connect() }
         do {
             try await SideHubJIT.enableJIT(pid: pid, bundleID: nil, appName: appName, script: script,
                                            log: { SideHubLog.log("jit", "\(appName): \($0)") })
             await MainActor.run { SideHubStatus.shared.lastJITResult = "JIT enabled for \(appName)" }
-            SideHubLog.log("jit", "\(appName): JIT enabled after Airplane Mode")
-            await notify("JIT is on for \(appName)", "You can turn Airplane Mode off now. \(appName) keeps JIT until you close it.")
+            SideHubLog.log("jit", "\(appName): JIT enabled after leaving cellular")
+            await notify("JIT is on for \(appName)", "You can turn Airplane Mode off again. \(appName) keeps JIT until you close it.")
         } catch {
-            SideHubLog.log("jit", "\(appName): retry after Airplane Mode failed: \(error.localizedDescription)")
+            guard isRunning(pid) else { return }
+            SideHubLog.log("jit", "\(appName): retry after leaving cellular failed: \(error.localizedDescription)")
             let advice = SideHubJIT.connectionAdvice(for: error)
-            await notify("JIT still couldn't connect", advice.title)
-            await onError("JIT still couldn't be enabled for \(appName).\n\n\(advice.title)\n\(advice.message)")
+            await tell("JIT still couldn't connect", "\(appName): \(advice.title)\n\(advice.message)", onError: onError)
         }
+    }
+
+    private static func isRunning(_ pid: Int) -> Bool {
+        pid > 0 && (kill(pid_t(pid), 0) == 0 || errno == EPERM)
+    }
+
+    /// An alert while SideHub is on screen, otherwise a notification banner (never both).
+    private static func tell(_ title: String, _ body: String, onError: @MainActor (String) -> Void) async {
+        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+        if active { await onError("\(title)\n\n\(body)") } else { await notify(title, body) }
     }
 
     /// A banner, so the message shows even while the app covers SideHub.

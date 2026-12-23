@@ -54,7 +54,7 @@ enum SideHubBackup {
     static func makeFullBackup() throws -> URL {
         let stamp = Date().formatted(.iso8601.year().month().day())
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("SideHub backup \(stamp).zip")
-        removeTmpLink(in: LCPath.docPath)
+        removeStaleLinksInHub(LCPath.docPath)
         try zip(directory: LCPath.docPath, to: dest)
         return dest
     }
@@ -123,17 +123,30 @@ enum SideHubBackup {
 
     /// Each container has a `tmp` symlink into SideHub's own temp folder, made fresh every time the app
     /// starts. After SideHub is reinstalled or updated it points nowhere, and zipping a dangling link fails.
-    /// It never holds saves, so drop it (and any other dangling links) before zipping.
+    /// Only that link (and the TweakLoader link, also recreated at launch) is removed, and only when dangling;
+    /// apps' own symlinks are never touched.
     static func removeTmpLink(in container: URL) {
+        removeIfDangling(container.appendingPathComponent("tmp"))
+    }
+
+    /// The same cleanup for every container and tweak folder in the hub, before a full backup.
+    static func removeStaleLinksInHub(_ root: URL) {
         let fm = FileManager.default
-        let link = container.appendingPathComponent("tmp")
-        if (try? fm.destinationOfSymbolicLink(atPath: link.path)) != nil { try? fm.removeItem(at: link) }
-        guard let walker = fm.enumerator(at: container, includingPropertiesForKeys: [.isSymbolicLinkKey]) else { return }
-        for case let url as URL in walker {
-            guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true,
-                  !fm.fileExists(atPath: url.resolvingSymlinksInPath().path) else { continue }
-            try? fm.removeItem(at: url)
+        for dataRoot in [root.appendingPathComponent("Data/Application"), LCPath.lcGroupDataPath] {
+            for folder in (try? fm.contentsOfDirectory(at: dataRoot, includingPropertiesForKeys: nil)) ?? [] {
+                removeIfDangling(folder.appendingPathComponent("tmp"))
+            }
         }
+        for tweaks in [root.appendingPathComponent("Tweaks"), LCPath.tweakPath] {
+            removeIfDangling(tweaks.appendingPathComponent("TweakLoader.dylib"))
+        }
+    }
+
+    private static func removeIfDangling(_ link: URL) {
+        let fm = FileManager.default
+        guard let target = try? fm.destinationOfSymbolicLink(atPath: link.path) else { return }
+        let resolved = target.hasPrefix("/") ? target : link.deletingLastPathComponent().appendingPathComponent(target).path
+        if !fm.fileExists(atPath: resolved) { try? fm.removeItem(at: link) }
     }
 
     private static func zip(directory: URL, to dest: URL) throws {

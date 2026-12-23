@@ -36,6 +36,21 @@ enum SideHubPlayStats {
         }
     }
 
+    /// Adds the last session of an app that ran in SideHub's own process (recorded by LCBootstrap).
+    static func foldGuestSession() {
+        let defaults = UserDefaults.standard
+        guard let session = defaults.dictionary(forKey: "SHGuestSession") else { return }
+        defaults.removeObject(forKey: "SHGuestSession")
+        guard let container = session["container"] as? String,
+              let start = session["start"] as? Date, let seen = session["seen"] as? Date else { return }
+        // Up to 30 s after the last heartbeat may be missing; add half of that on average.
+        let played = min(max(seen.timeIntervalSince(start) + 15, 0), 24 * 3600)
+        var totals = defaults.dictionary(forKey: totalsKey) as? [String: Double] ?? [:]
+        totals[container, default: 0] += played
+        defaults.set(totals, forKey: totalsKey)
+        NotificationCenter.default.post(name: .sideHubPlayStatsChanged, object: nil)
+    }
+
     static func seconds(for app: LCAppModel) -> Double {
         let totals = UserDefaults.standard.dictionary(forKey: totalsKey) as? [String: Double] ?? [:]
         let live = app.uiContainers.compactMap { started[$0.folderName] }.map { Date().timeIntervalSince($0) }.reduce(0, +)

@@ -329,6 +329,25 @@ NSString *LCRunGuestExtension(NSDictionary *request, int argc, char *argv[], cha
     return nil;
 }
 
+// SideHub play stats for apps running in SideHub's own process (multitask windows are counted by
+// MultitaskManager). Counts the launch, then updates a "last seen" time every 30 s while the app runs;
+// SideHub adds the session to the app's play time the next time its own screen opens.
+static void SHRecordGuestSession(NSString *container) {
+    if (isLiveProcess || container.length == 0) return;
+    NSMutableDictionary *counts = [[lcUserDefaults dictionaryForKey:@"SHPlaySessions"] mutableCopy] ?: [NSMutableDictionary new];
+    counts[container] = @([counts[container] integerValue] + 1);
+    [lcUserDefaults setObject:counts forKey:@"SHPlaySessions"];
+    NSDate *start = [NSDate date];
+    [lcUserDefaults setObject:@{@"container": container, @"start": start, @"seen": start} forKey:@"SHGuestSession"];
+    static dispatch_source_t heartbeat;
+    heartbeat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    dispatch_source_set_timer(heartbeat, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), 30 * NSEC_PER_SEC, 5 * NSEC_PER_SEC);
+    dispatch_source_set_event_handler(heartbeat, ^{
+        [lcUserDefaults setObject:@{@"container": container, @"start": start, @"seen": [NSDate date]} forKey:@"SHGuestSession"];
+    });
+    dispatch_resume(heartbeat);
+}
+
 static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContainer, int argc, char *argv[]) {
     NSString *appError = nil;
     if([[lcUserDefaults objectForKey:@"LCWaitForDebugger"] boolValue]) {
@@ -566,6 +585,7 @@ static NSString* invokeAppMain(NSString *selectedApp, NSString *selectedContaine
     guestContainerInfo = [NSDictionary dictionaryWithContentsOfFile:containerInfoPath];
     
     [LCSharedUtils setContainerUsingByLC:lcAppUrlScheme folderName:dataUUID auditToken:0];
+    SHRecordGuestSession(dataUUID);
 
     // Overwrite NSBundle
     overwriteMainNSBundle(appBundle);

@@ -1038,12 +1038,13 @@ struct PairingDestinationApp: Identifiable, Sendable {
     var id: String { bundleID }
 
     static func isLiveContainer(bundleID: String, names: [String]) -> Bool {
-        if bundleID.lowercased().hasPrefix("com.kdt.livecontainer") {
+        let id = bundleID.lowercased()
+        if id.hasPrefix("com.kdt.livecontainer") || id.hasPrefix("com.sidehub.app") {
             return true
         }
         return names.contains {
             $0.trimmingCharacters(in: .whitespacesAndNewlines)
-                .range(of: "^LiveContainer(?:[0-9]+|[ ]+[0-9]+|[ ]*\\([^)]*\\))?$", options: [.regularExpression, .caseInsensitive]) != nil
+                .range(of: "^(?:LiveContainer|SideHub)(?:[0-9]+|[ ]+[0-9]+|[ ]*\\([^)]*\\))?$", options: [.regularExpression, .caseInsensitive]) != nil
         }
     }
 }

@@ -193,17 +193,18 @@ public enum SideHubJIT {
         return false
     }
 
-    /// True while cellular is the only network (no Wi-Fi), the case where JIT can't connect.
-    public static var isOnCellularOnly: Bool {
-        ConnectionDiagnostics.networkConditions().map { $0.cellular && !$0.wifi } ?? false
+    /// True while cellular is the only network (no Wi-Fi); nil if the network state couldn't be read.
+    public static var isOnCellularOnly: Bool? {
+        ConnectionDiagnostics.networkConditions().map { $0.cellular && !$0.wifi }
     }
 
     /// Waits until cellular stops being the only network (Airplane Mode on, or Wi-Fi joined).
-    /// Returns false on timeout or cancellation.
+    /// An unreadable network state counts as "still waiting". Returns false on timeout or cancellation.
     public static func waitUntilOffCellular(timeout: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline, !Task.isCancelled {
-            if !isOnCellularOnly { return true }
+            let state = await Task.detached(priority: .utility) { isOnCellularOnly }.value
+            if state == false { return true }
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
         return false

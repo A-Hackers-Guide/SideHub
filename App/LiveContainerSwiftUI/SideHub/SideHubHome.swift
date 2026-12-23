@@ -252,7 +252,7 @@ struct SideHubAppIcon: View {
         var has = info["CFBundleIcons"] != nil || info["CFBundleIconFiles"] != nil || info["CFBundleIconFile"] != nil
             || info["CFBundleIcons~ipad"] != nil
         if !has, let files = try? FileManager.default.contentsOfDirectory(atPath: bundlePath) {
-            has = files.contains { $0.hasPrefix("AppIcon") && $0.hasSuffix(".png") } || files.contains("Assets.car")
+            has = files.contains { ($0.hasPrefix("AppIcon") || $0.hasPrefix("Icon")) && $0.lowercased().hasSuffix(".png") }
         }
         iconCache[bundlePath] = has
         return has
