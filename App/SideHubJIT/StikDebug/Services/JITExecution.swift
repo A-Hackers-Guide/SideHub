@@ -137,7 +137,7 @@ enum JITExecution {
     private static func waitForDevice() throws -> DeviceConnectionContext.Configuration {
         let configuration = DispatchQueue.main.sync {
             let configuration = DeviceConnectionContext.Configuration()
-            startTunnelInBackground(showErrorUI: false)
+            TunnelManager.shared.startForUserJIT()
             return configuration
         }
         // A tunnel attempt with all its retries can take ~45 s, so wait while it is still working

@@ -23,6 +23,9 @@ final class TunnelManager: ObservableObject {
     /// developer service refuses connections that ride on cellular ("prohibited types: cellular"),
     /// so trying only fails; the tunnel connects by itself once Wi-Fi or Airplane Mode is on.
     @Published private(set) var isWaitingForNonCellular = false
+    /// Set while a JIT launch the user started is connecting: it tries even on cellular, so iOS's
+    /// real answer is logged and the Airplane Mode advice (and automatic retry) can follow.
+    private var userRequestedAttempt = false
     private var noticeDismissal: DispatchWorkItem?
     private var restartPending = false
     private var isRefreshingDiagnosis = false
@@ -181,7 +184,7 @@ final class TunnelManager: ObservableObject {
         }
         // Automatic connects only (launch, returning to the app, network changes): on cellular alone
         // iOS always refuses, so don't try. A JIT launch the user starts still tries and explains.
-        if !showErrorUI, targetIP == DeviceConnectionContext.defaultTargetIPAddress,
+        if !showErrorUI, !userRequestedAttempt, targetIP == DeviceConnectionContext.defaultTargetIPAddress,
            case let state = Self.pathState(pathMonitor.currentPath), state.cellular, !state.wifi {
             if !isWaitingForNonCellular {
                 SideHubNetLog.log("Cellular is the only network; JIT connection waits for Wi-Fi or Airplane Mode")
@@ -273,6 +276,7 @@ final class TunnelManager: ObservableObject {
             start(showErrorUI: showErrorUI, reconnect: true)
             return
         }
+        userRequestedAttempt = false
 
         switch result {
         case .success:
@@ -379,6 +383,15 @@ private func error(_ result: Result<Void, NSError>) -> Error {
 
 func startTunnelInBackground(showErrorUI: Bool = true, reconnect: Bool = false) {
     TunnelManager.shared.start(showErrorUI: showErrorUI, reconnect: reconnect)
+}
+
+extension TunnelManager {
+    /// Connects for a JIT launch the user started: unlike automatic connects, this one also tries on
+    /// cellular. Call on the main thread.
+    func startForUserJIT() {
+        if !isStarting && !isConnected { userRequestedAttempt = true }
+        start(showErrorUI: false, reconnect: false)
+    }
 }
 
 func markTunnelDisconnected() {
