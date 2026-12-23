@@ -125,10 +125,14 @@ final class TunnelManager: ObservableObject {
         // Only a utun appearing (another VPN or a system tunnel) doesn't affect a working loopback tunnel.
         let onlyAddedVPN = previous.wifi == state.wifi && previous.cellular == state.cellular
             && previous.vpn.isSubset(of: state.vpn)
+        // Cellular coming and going while Wi-Fi stays up doesn't move LocalDevVPN (it rides on Wi-Fi):
+        // keep the working tunnel instead of rebuilding it (seen on device: a rebuild on every toggle).
+        let onlyCellularChangedOnWiFi = previous.wifi && state.wifi && previous.vpn == state.vpn
+            && previous.cellular != state.cellular
         SideHubNetLog.log("Network changed: \(previous) → \(state)")
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if onlyAddedVPN && self.isConnected { return }
+            if (onlyAddedVPN || onlyCellularChangedOnWiFi) && self.isConnected { return }
             // Debounced: interfaces often change several times in a row.
             self.pathChangeWork?.cancel()
             let work = DispatchWorkItem { [weak self] in

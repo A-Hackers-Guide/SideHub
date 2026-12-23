@@ -473,6 +473,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         applySideHubJITDefault()
         SideHubNotificationPresenter.install()
         SideHubPlayStats.foldGuestSession()
+        if #available(iOS 16.0, *) { SideHubGameExit.start() }
         SideHubStatus.shared.start()
         SideHubLog.log("app", "SideHub \(Bundle.main.infoDictionary?["SHVersion"] as? String ?? "1.0") opened on iOS \(UIDevice.current.systemVersion)")
         if !setupComplete { showSideHubSetup = true }

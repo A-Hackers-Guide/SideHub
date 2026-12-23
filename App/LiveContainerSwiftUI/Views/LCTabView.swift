@@ -123,10 +123,12 @@ struct LCTabView: View {
     }
     
     func dispatchURL(url: URL) {
-        let sideHubHosts: Set<String> = ["refresh", "settings", "widgets", "stats", "status", "apps"]
+        let sideHubHosts: Set<String> = ["refresh", "settings", "widgets", "stats", "status", "apps", "home"]
         if url.scheme?.lowercased() == "sidehub", sideHubHosts.contains(url.host?.lowercased() ?? "") {
             // sidehub://refresh — for Siri, Shortcuts automations and the Mac helper
             SideHubLog.log("refresh", "Opened \(url.absoluteString)")
+            // Any sidehub:// link shows SideHub itself: running apps step aside (they keep running).
+            if #available(iOS 16.0, *) { SideHubGameExit.showSideHub(reason: url.absoluteString) }
             if url.host?.lowercased() == "refresh" {
                 sharedModel.selectedTab = .status
                 Task { await SideHubRefresh.refreshIfNeeded(force: true, interactive: true) }
@@ -138,7 +140,7 @@ struct LCTabView: View {
                 sharedModel.selectedTab = .stats
             } else if url.host?.lowercased() == "status" {
                 sharedModel.selectedTab = .status
-            } else if url.host?.lowercased() == "apps" {
+            } else if url.host?.lowercased() == "apps" || url.host?.lowercased() == "home" {
                 sharedModel.selectedTab = .apps
             }
             return
