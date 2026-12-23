@@ -110,6 +110,49 @@ public enum SideHubJIT {
         .eraseToAnyPublisher()
     }
 
+    /// What the user can do about a failed connection, in SideHub's words. Runs quick network checks,
+    /// so call it off the main thread.
+    public struct ConnectionAdvice: Sendable {
+        public let title: String
+        public let message: String
+        /// A short note for the log, e.g. "cellular, VPN on".
+        public let detail: String
+    }
+
+    public static func connectionAdvice(for error: Error) -> ConnectionAdvice {
+        let nsError = error as NSError
+        let target = DeviceConnectionContext.targetIPAddress
+        let diagnosis = ConnectionDiagnostics.diagnose(nsError, targetIP: target)
+        let conditions = ConnectionDiagnostics.networkConditions()
+        let onCellularOnly = conditions.map { $0.cellular && !$0.wifi } ?? false
+        let network = conditions.map { $0.wifi ? "Wi-Fi" : ($0.cellular ? "cellular" : "no network") } ?? "network unknown"
+        let detail = "\(network); diagnosis: \(diagnosis.problem)"
+
+        let airplane = """
+        On cellular, iOS hides the debugging service from LocalDevVPN, so JIT can't connect.
+        1. Keep LocalDevVPN on.
+        2. Turn on Airplane Mode (Control Center).
+        3. Open the app again in SideHub.
+        Once JIT works, you can turn Airplane Mode off. SideHub stays connected until it's closed.
+        """
+        let cellularProblems: [ConnectionDiagnosis.Problem] = [.cellular, .loopbackInterrupted, .serviceUnreachable, .unknown]
+        if diagnosis.problem == .cellular || (onCellularOnly && cellularProblems.contains(diagnosis.problem)) {
+            return ConnectionAdvice(title: "Turn on Airplane Mode for a moment", message: airplane, detail: detail)
+        }
+        switch diagnosis.problem {
+        case .noVPN:
+            return ConnectionAdvice(title: "LocalDevVPN is off",
+                                    message: "Open LocalDevVPN and turn it on, then open the app again in SideHub.", detail: detail)
+        case .vpnUnresponsive, .loopbackInterrupted:
+            return ConnectionAdvice(title: "LocalDevVPN isn't answering",
+                                    message: "Turn LocalDevVPN off and on again, then open the app again in SideHub.", detail: detail)
+        case .networkUnavailable:
+            return ConnectionAdvice(title: "No network", message: diagnosis.message, detail: detail)
+        default:
+            return ConnectionAdvice(title: diagnosis.title, message: diagnosis.message, detail: detail)
+        }
+    }
+
     /// iOS 26+ devices with Apple's Trusted Execution Monitor only grant JIT to apps that
     /// cooperate through a StikDebug script.
     public static var deviceNeedsJITScripts: Bool { ProcessInfo.processInfo.hasTXM }

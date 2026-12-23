@@ -44,14 +44,25 @@ enum SideHubJITBridge {
                                            log: { SideHubLog.log("jit", "\(appName): \($0)") })
             await MainActor.run { SideHubStatus.shared.lastJITResult = "JIT enabled for \(appName)" }
         } catch {
-            SideHubLog.log("jit", "\(appName): JIT failed: \(error.localizedDescription)")
-            var message = "\(appName) is running, but JIT couldn't be enabled:\n\(error.localizedDescription)"
+            var message = "\(appName) is running, but JIT couldn't be enabled."
             if SideHubJIT.deviceNeedsJITScripts && scriptData == nil && SideHubJIT.bundledScript(forAppNamed: appName) == nil {
-                message += "\n\nOn this iPhone, Apple only allows JIT for apps that support StikDebug's JIT script (emulators and similar). Most apps don't need JIT and run fine without it."
+                message += "\n\(error.localizedDescription)\n\nOn this iPhone, Apple only allows JIT for apps that support StikDebug's JIT script (emulators and similar). Most apps don't need JIT and run fine without it."
+            } else if isConnectionError(error) {
+                let advice = SideHubJIT.connectionAdvice(for: error)
+                SideHubLog.log("jit", "\(appName): connection check: \(advice.detail)")
+                message += "\n\n\(advice.title)\n\(advice.message)"
             } else {
-                message += "\n\nMake sure your VPN (LocalDevVPN) is on, then try again."
+                message += "\n\(error.localizedDescription)\n\nMake sure LocalDevVPN is on, then try again."
             }
             await onError(message)
         }
+    }
+
+    /// Errors from reaching the iPhone's debug service (tunnel / LocalDevVPN), not from the app itself.
+    private static func isConnectionError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.userInfo["ConnectionStage"] != nil { return true }
+        let text = nsError.localizedDescription.lowercased()
+        return text.contains("tunnel") || text.contains("socket") || text.contains("connect")
     }
 }
