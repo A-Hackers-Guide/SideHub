@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import Darwin
 import Combine
 
 public enum SideHubJIT {
@@ -126,7 +127,12 @@ public enum SideHubJIT {
         let conditions = ConnectionDiagnostics.networkConditions()
         let onCellularOnly = conditions.map { $0.cellular && !$0.wifi } ?? false
         let network = conditions.map { $0.wifi ? "Wi-Fi" : ($0.cellular ? "cellular" : "no network") } ?? "network unknown"
-        let detail = "\(network); diagnosis: \(diagnosis.problem)"
+        let vpn = hasVPNInterface() ? "VPN up" : "no VPN"
+        let found = RemotePairingPortResolver.discover(targetIPAddress: target, timeout: 3)
+        let answers = ConnectionDiagnostics.serviceAnswers(targetIP: target, port: found.port)
+        let detail = "\(network), \(vpn); tried \(RemotePairingPortResolver.lastAttemptDescription); "
+            + "advertised now: \(found.source == "Bonjour" ? "yes, port \(found.port)" : "no (Bonjour found nothing)"); "
+            + "port \(found.port) answers: \(answers ? "yes" : "no"); diagnosis: \(diagnosis.problem)"
 
         let airplane = """
         On cellular, iOS hides the debugging service from LocalDevVPN, so JIT can't connect.
@@ -151,6 +157,20 @@ public enum SideHubJIT {
         default:
             return ConnectionAdvice(title: diagnosis.title, message: diagnosis.message, detail: detail)
         }
+    }
+
+    private static func hasVPNInterface() -> Bool {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return false }
+        defer { freeifaddrs(first) }
+        var current = first
+        while let interface = current {
+            defer { current = interface.pointee.ifa_next }
+            if String(cString: interface.pointee.ifa_name).hasPrefix("utun"),
+               interface.pointee.ifa_flags & UInt32(IFF_UP) != 0,
+               interface.pointee.ifa_addr?.pointee.sa_family == UInt8(AF_INET) { return true }
+        }
+        return false
     }
 
     /// iOS 26+ devices with Apple's Trusted Execution Monitor only grant JIT to apps that

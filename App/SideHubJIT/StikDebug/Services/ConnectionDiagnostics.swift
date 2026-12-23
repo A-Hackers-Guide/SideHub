@@ -292,6 +292,8 @@ enum ConnectionDiagnostics {
         }
     }
 
+    static func serviceAnswers(targetIP: String, port: UInt16) -> Bool { testService(targetIP: targetIP, port: port) }
+
     private static func testService(targetIP: String, port: UInt16) -> Bool {
         guard let endpointPort = NWEndpoint.Port(rawValue: port) else { return false }
         let queue = DispatchQueue(label: "com.stik.connectionServiceCheck")
