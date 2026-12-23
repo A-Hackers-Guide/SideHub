@@ -105,7 +105,7 @@ public enum SideHubJIT {
         if MountingProgress.shared.coolisMounted { return .ready }
         if tunnel.isConnected { return .preparing }
         if tunnel.isWaitingForNonCellular {
-            return .disconnected("On cellular only. iOS allows JIT on Wi-Fi or in Airplane Mode; SideHub connects by itself then.")
+            return .disconnected("On cellular. iOS doesn't allow JIT over cellular: turn off Cellular Data (or join Wi-Fi) and SideHub connects by itself.")
         }
         return .disconnected(tunnel.lastError?.localizedDescription)
     }
@@ -158,15 +158,15 @@ public enum SideHubJIT {
             + "port \(found.port) answers: \(answers ? "yes" : "no"); diagnosis: \(diagnosis.problem)"
 
         let airplane = """
-        On cellular, iOS hides the debugging service from LocalDevVPN, so JIT can't connect.
+        iOS doesn't allow JIT over cellular data.
         1. Keep LocalDevVPN on.
-        2. Turn on Airplane Mode (Control Center).
+        2. Turn off Cellular Data in Control Center (calls and texts keep working). Airplane Mode or Wi-Fi works too.
         3. Open the app again in SideHub.
-        Once JIT works, you can turn Airplane Mode off. SideHub stays connected until it's closed.
+        Once JIT is on, you can turn Cellular Data back on. The app keeps JIT until it's closed.
         """
         let cellularProblems: [ConnectionDiagnosis.Problem] = [.cellular, .loopbackInterrupted, .serviceUnreachable, .unknown]
         if diagnosis.problem == .cellular || (onCellularOnly && cellularProblems.contains(diagnosis.problem)) {
-            return ConnectionAdvice(title: "Turn on Airplane Mode for a moment", message: airplane, detail: detail, needsAirplaneMode: true)
+            return ConnectionAdvice(title: "Turn off Cellular Data for a moment", message: airplane, detail: detail, needsAirplaneMode: true)
         }
         switch diagnosis.problem {
         case .noVPN:

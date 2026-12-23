@@ -93,8 +93,10 @@ final class TunnelManager: ObservableObject {
 
     /// Wi-Fi / cellular / VPN (utun interfaces with an IPv4 address).
     private static func pathState(_ path: NWPath) -> PathState {
-        PathState(wifi: path.availableInterfaces.contains { $0.type == .wifi },
-                  cellular: path.availableInterfaces.contains { $0.type == .cellular },
+        // What the path uses, not what exists: with Cellular Data off the cellular interface can
+        // still be listed, but nothing runs over it, and JIT works.
+        PathState(wifi: path.usesInterfaceType(.wifi),
+                  cellular: path.usesInterfaceType(.cellular),
                   vpn: Set(vpnInterfaces()))
     }
 
@@ -187,7 +189,7 @@ final class TunnelManager: ObservableObject {
         if !showErrorUI, !userRequestedAttempt, targetIP == DeviceConnectionContext.defaultTargetIPAddress,
            case let state = Self.pathState(pathMonitor.currentPath), state.cellular, !state.wifi {
             if !isWaitingForNonCellular {
-                SideHubNetLog.log("Cellular is the only network; JIT connection waits for Wi-Fi or Airplane Mode")
+                SideHubNetLog.log("Cellular is the only network; JIT connection waits for Cellular Data off, Wi-Fi or Airplane Mode")
             }
             isConnected = false
             isWaitingForNonCellular = true

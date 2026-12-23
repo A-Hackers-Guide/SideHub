@@ -19,7 +19,7 @@ struct ConnectionDiagnosis: Equatable {
         case .deviceLocked: return String(localized: "Device is locked")
         case .developerMode: return String(localized: "Developer Mode is off")
         case .developerService: return String(localized: "Developer service unavailable")
-        case .cellular: return String(localized: "Enable Airplane Mode")
+        case .cellular: return String(localized: "Turn Off Cellular Data")
         case .networkUnavailable: return String(localized: "Disable Airplane Mode")
         case .noVPN: return String(localized: "Start the Loopback VPN")
         case .vpnUnresponsive: return String(localized: "Loopback VPN is unavailable")
@@ -74,7 +74,7 @@ struct ConnectionDiagnosis: Equatable {
         case .developerService:
             return String(localized: "Check that Developer Mode is enabled. Try reconnecting; if the service is still unavailable, redownload the developer disk image in Settings.")
         case .cellular:
-            return String(localized: "Keep the Loopback VPN connected. Enable Airplane Mode by swiping down from the top-right corner of your screen and tapping the airplane icon, then return here.")
+            return String(localized: "Keep the Loopback VPN connected. Swipe down from the top-right corner of your screen and turn off Cellular Data (the antenna icon; calls and texts keep working), then return here.")
         case .networkUnavailable:
             return String(localized: "Disable Airplane Mode by swiping down from the top-right corner of your screen and tapping the airplane icon, then return here.")
         case .noVPN:
@@ -198,7 +198,7 @@ enum ConnectionDiagnostics {
     static func connectedNotice(targetIP: String, conditions: NetworkConditions?) -> String? {
         guard targetIP == DeviceConnectionContext.defaultTargetIPAddress,
               let conditions, !conditions.wifi, !conditions.cellular else { return nil }
-        return String(localized: "Connected over Airplane Mode. You can now disable Airplane Mode if you wish, SideHub will remain connected.")
+        return String(localized: "Connected with cellular data off. You can turn Cellular Data back on; apps that already have JIT keep it.")
     }
 
     static func networkConditions() -> NetworkConditions? {

@@ -82,26 +82,26 @@ enum SideHubJITBridge {
 
     private static func finishOnAirplaneMode(pid: Int, appName: String, script: Data?,
                                              onError: @MainActor (String) -> Void) async {
-        SideHubLog.log("jit", "\(appName): on cellular; waiting for Airplane Mode to finish JIT")
+        SideHubLog.log("jit", "\(appName): on cellular; waiting for Cellular Data off (or Airplane Mode / Wi-Fi) to finish JIT")
         let wait: Task<Bool, Never> = await MainActor.run {
             if let running = offCellularWait { return running }
             let task = Task { await SideHubJIT.waitUntilOffCellular(timeout: 180) }
             offCellularWait = task
             return task
         }
-        await tell("Turn on Airplane Mode",
-                   "Keep LocalDevVPN on. SideHub will turn on JIT for \(appName) by itself as soon as Airplane Mode is on. You don't need to reopen it.",
+        await tell("Turn off Cellular Data for a moment",
+                   "iOS doesn't allow JIT over cellular. Keep LocalDevVPN on and turn off Cellular Data in Control Center (calls and texts keep working). SideHub turns on JIT for \(appName) by itself, then you can turn Cellular Data back on. Airplane Mode or Wi-Fi works too.",
                    onError: onError)
         let offCellular = await wait.value
         await MainActor.run { if offCellularWait == wait { offCellularWait = nil } }
         guard offCellular else {
-            SideHubLog.log("jit", "\(appName): Airplane Mode wasn't turned on within 3 minutes; running without JIT")
+            SideHubLog.log("jit", "\(appName): still on cellular after 3 minutes; running without JIT")
             await MainActor.run { SideHubStatus.shared.lastJITResult = "\(appName) ran without JIT (on cellular)" }
-            await notify("JIT wasn't turned on for \(appName)", "Airplane Mode wasn't turned on in time. Close \(appName), turn on Airplane Mode, then open it again.")
+            await notify("JIT wasn't turned on for \(appName)", "Cellular Data was still on after 3 minutes. Close \(appName), turn off Cellular Data, then open it again.")
             return
         }
         guard isRunning(pid) else {
-            SideHubLog.log("jit", "\(appName) closed while waiting for Airplane Mode")
+            SideHubLog.log("jit", "\(appName) closed while waiting for Cellular Data to be turned off")
             return
         }
         SideHubLog.log("jit", "\(appName): off cellular now; retrying JIT")
@@ -113,7 +113,7 @@ enum SideHubJITBridge {
                                            log: { SideHubLog.log("jit", "\(appName): \($0)") })
             await MainActor.run { SideHubStatus.shared.lastJITResult = "JIT enabled for \(appName)" }
             SideHubLog.log("jit", "\(appName): JIT enabled after leaving cellular")
-            await notify("JIT is on for \(appName)", "You can turn Airplane Mode off again. \(appName) keeps JIT until you close it.")
+            await notify("JIT is on for \(appName)", "You can turn Cellular Data back on. \(appName) keeps JIT until you close it.")
         } catch {
             guard isRunning(pid) else { return }
             SideHubLog.log("jit", "\(appName): retry after leaving cellular failed: \(error.localizedDescription)")
