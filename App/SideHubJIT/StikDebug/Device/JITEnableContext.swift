@@ -867,6 +867,7 @@ final class JITEnableContext {
             startupSemaphore.signal()
 
             var interval = Self.defaultInterval
+            var consecutiveFailures = 0
 
             while !shouldStop(), let client {
                 var suggestedInterval: UInt64 = 0
@@ -890,17 +891,28 @@ final class JITEnableContext {
                         break
                     }
 
+                    // A closed connection never comes back: stop instead of retrying in a tight loop
+                    // (that spun thousands of times a second, flooding the log and draining battery).
+                    let closed = ["BrokenPipe", "channel closed", "ConnectionReset", "ConnectionAborted",
+                                  "NotConnected", "UnexpectedEof", "Eof"].contains { description.contains($0) }
+                    consecutiveFailures += 1
+                    if closed || consecutiveFailures >= 3 {
+                        log("Debug heartbeat stopped: \(description)")
+                        break
+                    }
                     log("Debug heartbeat warning: \(description)")
                     interval = Self.defaultInterval
+                    Thread.sleep(forTimeInterval: 1)
                     continue
                 }
 
+                consecutiveFailures = 0
                 interval = min(max(suggestedInterval, 1), Self.maxInterval)
 
                 if let ffiError = heartbeat_send_polo(client) {
                     let heartbeatError = errorBuilder(ffiError, "Failed to reply to heartbeat")
-                    log("Debug heartbeat warning: \(heartbeatError.localizedDescription)")
-                    interval = Self.defaultInterval
+                    log("Debug heartbeat stopped: \(heartbeatError.localizedDescription)")
+                    break
                 }
             }
         }
