@@ -52,7 +52,20 @@ final class SideHubPermissions: NSObject, ObservableObject {
         locationManager.delegate = self
     }
 
-    func reload() { revision += 1 }
+    /// Statuses are read once per reload, not on every redraw: some (Calendars, Reminders)
+    /// open a connection to a system service each time they're checked.
+    @Published private(set) var states: [String: SideHubPermissionState] = [:]
+
+    func reload() {
+        var next: [String: SideHubPermissionState] = [:]
+        for permission in all { next[permission.id] = permission.status() }
+        states = next
+        revision += 1
+    }
+
+    func state(_ permission: SideHubPermission) -> SideHubPermissionState {
+        states[permission.id] ?? permission.status()
+    }
 
     lazy var all: [SideHubPermission] = [
         SideHubPermission(id: "notifications", title: "Notifications", icon: "bell.badge.fill",
@@ -113,7 +126,10 @@ final class SideHubPermissions: NSObject, ObservableObject {
             },
             request: { [unowned self] in await self.requestBluetooth() }),
         SideHubPermission(id: "localNetwork", title: "Local Network", icon: "network",
-            status: { UserDefaults.standard.bool(forKey: "SHLocalNetworkAsked") ? .granted : .notAsked },
+            status: {
+                guard UserDefaults.standard.bool(forKey: "SHLocalNetworkAsked") else { return .notAsked }
+                return UserDefaults.standard.bool(forKey: "SHLocalNetworkDenied") ? .denied : .granted
+            },
             request: { [unowned self] in await self.requestLocalNetwork() }),
         SideHubPermission(id: "motion", title: "Motion & Fitness", icon: "figure.walk",
             status: {
@@ -123,12 +139,7 @@ final class SideHubPermissions: NSObject, ObservableObject {
                 default: return .denied
                 }
             },
-            request: {
-                await withCheckedContinuation { c in
-                    let end = Date(), start = end.addingTimeInterval(-60)
-                    CMMotionActivityManager().queryActivityStarting(from: start, to: end, to: .main) { _, _ in c.resume() }
-                }
-            }),
+            request: { [unowned self] in await self.requestMotion() }),
         SideHubPermission(id: "speech", title: "Speech Recognition", icon: "waveform",
             status: {
                 switch SFSpeechRecognizer.authorizationStatus() {
@@ -157,17 +168,27 @@ final class SideHubPermissions: NSObject, ObservableObject {
             },
             request: { _ = await ATTrackingManager.requestTrackingAuthorization() }),
         SideHubPermission(id: "faceID", title: "Face ID", icon: "faceid",
-            status: { UserDefaults.standard.bool(forKey: "SHFaceIDAsked") ? .granted : .notAsked },
+            status: {
+                let context = LAContext()
+                var error: NSError?
+                if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) {
+                    return UserDefaults.standard.bool(forKey: "SHFaceIDAsked") ? .granted : .notAsked
+                }
+                // Not allowed for SideHub, or no Face ID set up / available on this device.
+                if let error, error.code == LAError.biometryNotAvailable.rawValue,
+                   UserDefaults.standard.bool(forKey: "SHFaceIDAsked") { return .denied }
+                return UserDefaults.standard.bool(forKey: "SHFaceIDAsked") ? .denied : .notAsked
+            },
             request: {
+                UserDefaults.standard.set(true, forKey: "SHFaceIDAsked")
                 let context = LAContext()
                 guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { return }
                 _ = try? await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics,
                                                       localizedReason: "Let apps in SideHub use Face ID")
-                UserDefaults.standard.set(true, forKey: "SHFaceIDAsked")
             }),
     ]
 
-    var missingCount: Int { all.filter { $0.status() != .granted }.count }
+    var missingCount: Int { all.filter { state($0) != .granted }.count }
 
     /// Asks for every permission that hasn't been answered yet, one system prompt at a time.
     func requestAll() async {
@@ -249,20 +270,45 @@ final class SideHubPermissions: NSObject, ObservableObject {
         }
     }
 
+    private var motion: CMMotionActivityManager?
+
+    /// Querying motion activity shows the prompt. Keep the manager alive until it answers.
+    private func requestMotion() async {
+        guard CMMotionActivityManager.isActivityAvailable() else { return }
+        await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+            let manager = CMMotionActivityManager()
+            motion = manager
+            var resumed = false
+            let finish = { if !resumed { resumed = true; c.resume() } }
+            let end = Date(), start = end.addingTimeInterval(-60)
+            manager.queryActivityStarting(from: start, to: end, to: .main) { _, _ in finish() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { finish() }
+        }
+        motion = nil
+    }
+
     fileprivate func finishBluetooth() {
         bluetoothContinuation?.resume()
         bluetoothContinuation = nil
     }
 
-    /// iOS has no API for local network access; browsing for a Bonjour service shows the prompt.
+    /// iOS has no API for local network access; browsing for a Bonjour service listed in
+    /// NSBonjourServices shows the prompt. The answer isn't readable, so "granted" means
+    /// "the prompt was shown and the browser started", or "denied" if iOS refused outright.
     private func requestLocalNetwork() async {
-        let browser = NWBrowser(for: .bonjour(type: "_sidehub._tcp", domain: nil), using: .tcp)
+        let browser = NWBrowser(for: .bonjour(type: "_remotepairing._tcp", domain: nil), using: .tcp)
         localNetworkBrowser = browser
+        var refused = false
+        browser.stateUpdateHandler = { state in
+            if case .failed = state { refused = true }
+            if case .waiting(let error) = state, case .dns(let code) = error, code == -65570 /* PolicyDenied */ { refused = true }
+        }
         browser.start(queue: .main)
         try? await Task.sleep(nanoseconds: 4_000_000_000)
         browser.cancel()
         localNetworkBrowser = nil
         UserDefaults.standard.set(true, forKey: "SHLocalNetworkAsked")
+        UserDefaults.standard.set(refused, forKey: "SHLocalNetworkDenied")
     }
 }
 
@@ -312,7 +358,7 @@ struct SideHubPermissionsView: View {
 
             Section("Permissions") {
                 ForEach(permissions.all) { permission in
-                    let state = permission.status()
+                    let state = permissions.state(permission)
                     HStack {
                         Label(permission.title, systemImage: permission.icon)
                         Spacer()
@@ -340,10 +386,16 @@ struct SideHubPermissionsView: View {
         .navigationTitle("Permissions")
         .toolbar {
             if showsDone {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        // Seen once is enough; don't bring this screen back on every launch.
+                        UserDefaults.standard.set(true, forKey: SideHubPermissions.askedKey)
+                        dismiss()
+                    }
+                }
             }
         }
-        .task { await permissions.refreshNotificationState() }
+        .task { await permissions.refreshNotificationState(); permissions.reload() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             permissions.reload()
         }

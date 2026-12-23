@@ -14,21 +14,28 @@ struct SideHubStatusCard: View {
     @ObservedObject var status = SideHubStatus.shared
     @ObservedObject var account = SideHubAccount.shared
     var openSettings: () -> Void
+    @State private var signingIn = false
+
+    @ViewBuilder private var pills: some View {
+        pill(icon: "signature", text: status.expiryText,
+             color: status.expiry == nil ? .secondary : (status.expiryIsUrgent ? .orange : .green))
+        pill(icon: status.jit.isReady ? "bolt.fill" : "bolt.slash", text: status.jit.title,
+             color: status.jit.isReady ? .green : (status.jit == .noPairingFile ? .secondary : .orange))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                pill(icon: "signature", text: status.expiryText,
-                     color: status.expiry == nil ? .secondary : (status.expiryIsUrgent ? .orange : .green))
-                pill(icon: status.jit.isReady ? "bolt.fill" : "bolt.slash", text: status.jit.title,
-                     color: status.jit.isReady ? .green : (status.jit == .noPairingFile ? .secondary : .orange))
+            // Side by side when they fit, stacked on small screens or with large text.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { pills }
+                VStack(alignment: .leading, spacing: 8) { pills }
             }
             HStack(spacing: 10) {
                 Button {
                     if account.isSignedIn {
                         Task { await SideHubRefresh.refreshIfNeeded(force: true, interactive: true) }
                     } else {
-                        openSettings()
+                        signingIn = true
                     }
                 } label: {
                     HStack(spacing: 6) {
@@ -64,6 +71,13 @@ struct SideHubStatusCard: View {
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(.secondarySystemBackground)))
+        .sheet(isPresented: $signingIn) {
+            NavigationView {
+                SideHubSignInView()
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { signingIn = false } } }
+            }
+            .sideHubTwoFactorSheet()
+        }
     }
 
     private func pill(icon: String, text: String, color: Color) -> some View {
@@ -97,14 +111,22 @@ struct SideHubAppGrid: View {
             }
         }
         .fileImporter(isPresented: $pickingRestore, allowedContentTypes: [.zip]) { result in
-            guard case .success(let url) = result, let target = restoreTarget else { return }
+            guard case .success(let url) = result, let model = restoreTarget else { return }
+            let target = SideHubBackup.target(for: model)
             guard !SideHubBackup.isInUse(target) else {
-                onError("Close \(target.appInfo.displayName() ?? "the app") first (hold three fingers on it), then restore.")
+                onError("Close \(target.name) first (hold three fingers on it), then restore.")
                 return
             }
+            SideHubLog.log("apps", "\(target.name): restoring saves")
             Task.detached(priority: .userInitiated) {
-                do { try SideHubBackup.restore(backup: url, into: target) }
-                catch { await MainActor.run { onError(error.localizedDescription) } }
+                do {
+                    try SideHubBackup.restore(backup: url, into: target)
+                    SideHubLog.log("apps", "\(target.name): saves restored")
+                    await MainActor.run { onError("Saves restored for \(target.name).") }
+                } catch {
+                    SideHubLog.log("apps", "\(target.name): restore failed: \(error.localizedDescription)")
+                    await MainActor.run { onError(error.localizedDescription) }
+                }
             }
         }
     }
@@ -120,9 +142,10 @@ struct SideHubAppGrid: View {
         } label: { Label("Copy Home Screen link", systemImage: "plus.app") }
         Divider()
         Button {
+            let target = SideHubBackup.target(for: app)
             Task.detached(priority: .userInitiated) {
                 do {
-                    let url = try SideHubBackup.makeBackup(for: app)
+                    let url = try SideHubBackup.makeBackup(target)
                     await MainActor.run { SideHubBackup.share(url) }
                 } catch { await MainActor.run { onError(error.localizedDescription) } }
             }
@@ -138,10 +161,13 @@ struct SideHubAppGrid: View {
     /// Opening this URL (e.g. from a Shortcuts "Open URL" home-screen icon) launches the app through
     /// SideHub, so per-app JIT applies on every launch.
     static func launchURL(for app: LCAppModel) -> String {
-        let scheme = LCUtils.appUrlScheme() ?? "livecontainer"
-        var s = "\(scheme)://livecontainer-launch?bundle-name=\(app.appInfo.relativeBundlePath ?? "")"
-        if let folder = app.uiSelectedContainer?.folderName { s += "&container-folder-name=\(folder)" }
-        return s
+        var c = URLComponents()
+        c.scheme = "sidehub"
+        c.host = "livecontainer-launch"
+        var items = [URLQueryItem(name: "bundle-name", value: app.appInfo.relativeBundlePath ?? "")]
+        if let folder = app.uiSelectedContainer?.folderName { items.append(URLQueryItem(name: "container-folder-name", value: folder)) }
+        c.queryItems = items
+        return c.url?.absoluteString ?? ""
     }
 }
 

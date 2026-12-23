@@ -246,22 +246,25 @@ public final class SideHubAccount: ObservableObject {
         stage = .working("Contacting Apple…")
         let servers = await anisetteServers()
         let start = servers.firstIndex(where: { $0.absoluteString == UserDefaults.standard.string(forKey: Keys.lastAnisette) }) ?? 0
-        let quickTries = min(servers.count, 6)
-        let attempts = servers.count   // after the quick tries, every other server is a last resort
+        // Each try is a full password sign-in, so keep it short: Apple's 503s get worse with every
+        // attempt, and background refresh has ~30 s in total.
+        let quickTries = min(servers.count, interactive ? 4 : 2)
+        let attempts = min(servers.count, interactive ? 6 : 3)
         var lastError: Error?
         var authResult: AuthSession?
         // Apple sometimes answers "503 Service Temporarily Unavailable" for sign-in data from a busy or
         // distrusted anisette server. Wrong passwords and other real errors stop right away.
         for attempt in 0..<attempts {
+            try Task.checkCancellation()
             let server = servers[(start + attempt) % servers.count]
             if attempt == quickTries {
-                log("First \(quickTries) servers failed; trying the other \(servers.count - quickTries) as a last resort")
+                log("First \(quickTries) servers failed; trying \(attempts - quickTries) more as a last resort")
             }
             do {
                 let anisette = try await fetchAnisette(from: server)
                 stage = .working(attempt == 0 ? "Signing in…"
                                  : attempt < quickTries ? "Signing in (try \(attempt + 1))…"
-                                 : "Signing in (last resort \(attempt + 1) of \(servers.count))…")
+                                 : "Signing in (last resort \(attempt + 1) of \(attempts))…")
                 authResult = try await portal.authenticate(
                     appleID: appleID, password: password, anisetteData: anisette,
                     xcodeVersion: xcodeVersion,
@@ -273,6 +276,7 @@ public final class SideHubAccount: ObservableObject {
                 UserDefaults.standard.set(server.absoluteString, forKey: Keys.lastAnisette)
                 break
             } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
                 lastError = error
                 guard Self.isAppleBusy(error) || Self.isAnisetteFailure(error) else { throw Self.friendly(error) }
                 log("Apple refused sign-in data from \(server.host ?? "server") (\(Self.isAppleBusy(error) ? "503" : "anisette error")); trying another")
@@ -305,6 +309,7 @@ public final class SideHubAccount: ObservableObject {
                 let teams = try await portal.fetchTeams(for: account, session: session)
                 if let team = teams.first(where: { $0.identifier == teamID }) { return (session, team) }
             } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
                 log("Saved session didn't work (\(Self.shortDescription(error))); signing in again")
             }
         }
@@ -317,7 +322,7 @@ public final class SideHubAccount: ObservableObject {
     private func setUpSigning(team: Team, session: Session, bundleID: String) async throws {
         let connected = await ensureConnection()
 
-        if connected, let udid = try? await Self.deviceUDID() {
+        if connected, let udid = try? await withDeviceRetry({ try await Self.deviceUDID() }) {
             stage = .working("Registering this iPhone…")
             let devices = try await portal.fetchDevices(for: team, session: session)
             if devices.contains(where: { $0.identifier.caseInsensitiveCompare(udid) == .orderedSame }) {
@@ -374,7 +379,7 @@ public final class SideHubAccount: ObservableObject {
                 ($0.metadata["machineName"] ?? "").hasPrefix("SideHub") && $0.serialNumberHex != inUse
             }
             guard !ours.isEmpty else {
-                log("Could not create certificate: \(error.localizedDescription)")
+                log("Could not create certificate: \(Self.shortDescription(error))")
                 throw SideHubError("Your Apple ID already has its development certificate (the one Xcode made on your Mac), and free accounts can't have another. On your Mac, choose SideHub Helper ▸ Send Signing Certificate to iPhone, then tap Refresh here.")
             }
             for cert in ours {
@@ -409,11 +414,27 @@ public final class SideHubAccount: ObservableObject {
             let profile = try await portal.downloadProvisioningProfile(for: appID, team: team, session: session)
             let hasCert = profile.certificates.contains { $0.serialNumberHex.caseInsensitiveCompare(serial) == .orderedSame }
             log("Profile for \(appID.bundleIdentifier): \(profile.certificates.count) certificate(s), includes SideHub's: \(hasCert), expires \(profile.expirationDate)")
-            try await Self.installProfile(profile.data)
+            try await withDeviceRetry { try await Self.installProfile(profile.data) }
             earliest = min(earliest, profile.expirationDate)
         }
         log("Installed \(ours.count) profile(s)")
         return earliest
+    }
+
+    /// Runs a device-link operation; if it fails because the tunnel went stale, reconnects once
+    /// with a fresh tunnel and tries again.
+    private func withDeviceRetry<T>(_ operation: () async throws -> T) async throws -> T {
+        do {
+            return try await operation()
+        } catch where isTunnelConnectionFailure(error) {
+            try Task.checkCancellation()
+            log("iPhone link failed (\(Self.shortDescription(error))); reconnecting once")
+            TunnelManager.shared.markDisconnected(reason: "device request failed during signing")
+            // Let the main-actor state update land before ensureConnection reads it.
+            await Task.yield()
+            guard await ensureConnection() else { throw error }
+            return try await operation()
+        }
     }
 
     private func ensureConnection() async -> Bool {
@@ -436,7 +457,9 @@ public final class SideHubAccount: ObservableObject {
 
     private func fail(_ error: Error) {
         let message: String
-        if let e = error as? SideHubError { message = e.message } else { message = error.localizedDescription }
+        if error is CancellationError {
+            message = "Refresh was stopped before it finished. Open SideHub and tap Refresh to try again."
+        } else if let e = error as? SideHubError { message = e.message } else { message = Self.shortDescription(error) }
         log("Failed: \(message)")
         stage = .failed(message)
     }
@@ -460,8 +483,11 @@ public final class SideHubAccount: ObservableObject {
            let i = servers.firstIndex(where: { $0.absoluteString == last }) {
             servers.insert(servers.remove(at: i), at: 0)
         }
+        // In the background there's no time for a long tour of servers.
+        if !interactive { servers = Array(servers.prefix(3)) }
         let quickTries = min(servers.count, 4)
         for (i, server) in servers.enumerated() {
+            try Task.checkCancellation()
             if i == quickTries {
                 log("First \(quickTries) sign-in data servers failed; trying the other \(servers.count - quickTries) as a last resort")
             }
@@ -469,7 +495,10 @@ public final class SideHubAccount: ObservableObject {
                 let data = try await fetchAnisette(from: server)
                 UserDefaults.standard.set(server.absoluteString, forKey: Keys.lastAnisette)
                 return data
-            } catch { lastError = error }
+            } catch {
+                if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                lastError = error
+            }
         }
         throw lastError ?? SideHubError("No sign-in data server answered.")
     }
@@ -516,23 +545,31 @@ public final class SideHubAccount: ObservableObject {
 
     static func isAppleBusy(_ error: Error) -> Bool {
         if case ServerError.invalidResponseFormat(let raw) = error { return raw.contains("503") || raw.contains("<html") }
-        return "\(error)".contains("503")
+        if case ServerError.underlyingError(let code, _) = error { return code == 503 }
+        return (error as NSError).code == 503
     }
 
     static func isAnisetteFailure(_ error: Error) -> Bool { error is AnisetteError }
 
+    /// A description that is safe to log and show. SideSign's ServerError carries Apple's raw reply,
+    /// which can contain session tokens, so the payload is never included.
     static func shortDescription(_ error: Error?) -> String {
         guard let error else { return "unknown" }
-        if case ServerError.invalidResponseFormat(let raw) = error {
-            if raw.contains("503") { return "503 Service Temporarily Unavailable" }
-            return "unexpected reply from Apple"
+        if let server = error as? ServerError {
+            switch server {
+            case .invalidResponseFormat(let raw):
+                return raw.contains("503") ? "503 Service Temporarily Unavailable" : "unexpected reply from Apple"
+            case .badServerResponse(let reason, _): return String(reason.prefix(120))
+            case .missingKey(let key, _): return "Apple's reply was missing \(key)"
+            case .underlyingError(let code, let message): return "\(message.prefix(160)) (\(code))"
+            }
         }
         return String(error.localizedDescription.prefix(200))
     }
 
     static func friendly(_ error: Error) -> Error {
         if error is SideHubError { return error }
-        if case ServerError.invalidResponseFormat = error { return SideHubError("Apple sent an unexpected reply (\(shortDescription(error))). Try again in a few minutes.") }
+        if error is ServerError { return SideHubError("Apple sent an unexpected reply (\(shortDescription(error))). Try again in a few minutes.") }
         return error
     }
 

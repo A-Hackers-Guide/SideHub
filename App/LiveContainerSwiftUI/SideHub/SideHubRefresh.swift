@@ -81,15 +81,30 @@ enum SideHubRefresh {
         }
     }
 
+    @MainActor private static var inFlight: (task: Task<Bool, Never>, interactive: Bool)?
+
     /// Refreshes when signing has less than 3 days left (or always, with `force`).
+    /// A refresh the user asked for waits for a background one already running instead of being dropped,
+    /// then runs itself if the background one didn't succeed (it may have needed a two-factor code).
     @MainActor @discardableResult
     static func refreshIfNeeded(force: Bool = false, interactive: Bool) async -> Bool {
         let account = SideHubAccount.shared
-        guard account.isSignedIn else { return false }
+        guard account.isSignedIn else {
+            if interactive { SideHubLog.log("refresh", "Refresh asked for, but no Apple ID is signed in") }
+            return false
+        }
+        if let running = inFlight {
+            let ok = await running.task.value
+            if ok || !interactive || running.interactive { return ok }
+        }
         if !force, let expiry = SideHubStatus.shared.expiry, expiry.timeIntervalSinceNow > 3 * 86_400 {
             return true
         }
-        let ok = await account.refresh(bundleID: bundleID, interactive: interactive)
+        let task = Task { @MainActor in await account.refresh(bundleID: bundleID, interactive: interactive) }
+        inFlight = (task, interactive)
+        // Pass cancellation (e.g. iOS ending background time) through to the refresh itself.
+        let ok = await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+        inFlight = nil
         SideHubStatus.shared.refresh()
         return ok
     }

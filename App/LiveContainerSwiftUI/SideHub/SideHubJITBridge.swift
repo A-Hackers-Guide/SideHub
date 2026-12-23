@@ -36,7 +36,20 @@ enum SideHubJITBridge {
         SideHubLog.log("jit", "\(appName) started (PID \(pid)); connection: \(status.title)")
         if status == .noPairingFile {
             SideHubLog.log("jit", "\(appName): no pairing file, running without JIT")
-            await onError("\(appName) is running without JIT: no pairing file yet. Add one in Settings ▸ Connection & JIT.")
+            await MainActor.run { SideHubStatus.shared.lastJITResult = "\(appName) ran without JIT (not paired yet)" }
+            // Tell the user once per session, not on every launch.
+            if await noteOnce("nopairing") {
+                await onError("\(appName) is running without JIT because this iPhone isn't paired yet. Pair it in Settings ▸ Connection & JIT. Apps still work, just without JIT.")
+            }
+            return
+        }
+        if SideHubJIT.deviceNeedsJITScripts && scriptData == nil && SideHubJIT.bundledScript(forAppNamed: appName) == nil {
+            // Apple only grants JIT on this iPhone to apps with a JIT script; trying just fails.
+            SideHubLog.log("jit", "\(appName): no JIT script for this app; running without JIT")
+            await MainActor.run { SideHubStatus.shared.lastJITResult = "\(appName) ran without JIT (no JIT script)" }
+            if await noteOnce("noscript-\(appName)") {
+                await onError("\(appName) is running without JIT. On this iPhone, Apple only allows JIT for apps that come with a JIT script (emulators and similar). Most apps don't need JIT. You can turn JIT off for \(appName) in its options.")
+            }
             return
         }
         do {
@@ -45,9 +58,7 @@ enum SideHubJITBridge {
             await MainActor.run { SideHubStatus.shared.lastJITResult = "JIT enabled for \(appName)" }
         } catch {
             var message = "\(appName) is running, but JIT couldn't be enabled."
-            if SideHubJIT.deviceNeedsJITScripts && scriptData == nil && SideHubJIT.bundledScript(forAppNamed: appName) == nil {
-                message += "\n\(error.localizedDescription)\n\nOn this iPhone, Apple only allows JIT for apps that support StikDebug's JIT script (emulators and similar). Most apps don't need JIT and run fine without it."
-            } else if isConnectionError(error) {
+            if isConnectionError(error) {
                 let advice = SideHubJIT.connectionAdvice(for: error)
                 SideHubLog.log("jit", "\(appName): connection check: \(advice.detail)")
                 message += "\n\n\(advice.title)\n\(advice.message)"
@@ -57,6 +68,9 @@ enum SideHubJITBridge {
             await onError(message)
         }
     }
+
+    @MainActor private static var noted = Set<String>()
+    @MainActor private static func noteOnce(_ key: String) -> Bool { noted.insert(key).inserted }
 
     /// Errors from reaching the iPhone's debug service (tunnel / LocalDevVPN), not from the app itself.
     private static func isConnectionError(_ error: Error) -> Bool {

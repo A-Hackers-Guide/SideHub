@@ -15,8 +15,9 @@ struct SideHubAppOptionsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
-    @State private var pickingScript = false
-    @State private var pickingRestore = false
+    private enum Picking { case script, restore }
+    @State private var picking: Picking?
+    @State private var showingPicker = false
     @State private var confirmDelete = false
     @State private var message: String?
 
@@ -39,7 +40,7 @@ struct SideHubAppOptionsView: View {
                 Section {
                     Toggle(isOn: $model.uiIsJITNeeded) { Label("Launch with JIT", systemImage: "bolt.fill") }
                     LabeledContent("JIT script", value: scriptDescription)
-                    Button { pickingScript = true } label: { Label("Use Custom Script…", systemImage: "doc.text") }
+                    Button { picking = .script; showingPicker = true } label: { Label("Use Custom Script…", systemImage: "doc.text") }
                     if model.jitLaunchScriptJs != nil {
                         Button("Use Automatic Script") { model.jitLaunchScriptJs = nil; log("JIT script set to automatic") }
                     }
@@ -47,13 +48,13 @@ struct SideHubAppOptionsView: View {
                     Text("JIT")
                 } footer: {
                     Text(SideHubJIT.deviceNeedsJITScripts
-                         ? "This iPhone only gives JIT to apps that support a StikDebug script. SideHub picks the right one automatically for known apps."
+                         ? "This iPhone only gives JIT to apps that come with a JIT script. SideHub picks the right one automatically for known apps."
                          : "Apps that need JIT (emulators, etc.) run faster or only work with it on.")
                 }
 
                 Section {
                     Button { backUp() } label: { Label("Back Up Saves", systemImage: "externaldrive.badge.plus") }
-                    Button { pickingRestore = true } label: { Label("Restore Saves…", systemImage: "externaldrive.badge.timemachine") }
+                    Button { picking = .restore; showingPicker = true } label: { Label("Restore Saves…", systemImage: "externaldrive.badge.timemachine") }
                     Button {
                         UIPasteboard.general.string = SideHubAppGrid.launchURL(for: model)
                         message = "Link copied. In Shortcuts, make a shortcut that opens it and add it to your Home Screen."
@@ -91,32 +92,10 @@ struct SideHubAppOptionsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .fileImporter(isPresented: $pickingScript, allowedContentTypes: [UTType(filenameExtension: "js") ?? .plainText, .plainText]) { result in
+            .fileImporter(isPresented: $showingPicker,
+                          allowedContentTypes: picking == .restore ? [.zip] : [UTType(filenameExtension: "js") ?? .plainText, .plainText]) { result in
                 guard case .success(let url) = result else { return }
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                if let data = try? Data(contentsOf: url) {
-                    model.jitLaunchScriptJs = data.base64EncodedString()
-                    log("Custom JIT script set (\(url.lastPathComponent))")
-                    message = "Using \(url.lastPathComponent)"
-                }
-            }
-            .fileImporter(isPresented: $pickingRestore, allowedContentTypes: [.zip]) { result in
-                guard case .success(let url) = result else { return }
-                guard !SideHubBackup.isInUse(model) else {
-                    message = "Close \(model.appInfo.displayName() ?? "the app") first (hold three fingers on it), then restore."
-                    return
-                }
-                message = "Restoring…"
-                let model = model
-                Task.detached(priority: .userInitiated) {
-                    do {
-                        try SideHubBackup.restore(backup: url, into: model)
-                        await MainActor.run { log("Saves restored"); message = "Saves restored." }
-                    } catch {
-                        await MainActor.run { log("Restore failed: \(error.localizedDescription)"); message = error.localizedDescription }
-                    }
-                }
+                if picking == .restore { restore(from: url) } else { useScript(url) }
             }
             .confirmationDialog("Delete \(model.appInfo.displayName() ?? "this app")?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete App, Keep Saves", role: .destructive) { delete(removeSaves: false) }
@@ -137,12 +116,41 @@ struct SideHubAppOptionsView: View {
         SideHubLog.log("apps", "\(model.appInfo.displayName() ?? "app"): \(text)")
     }
 
-    private func backUp() {
-        message = "Backing up…"
-        let model = model
+    private func useScript(_ url: URL) {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            message = "Couldn't read \(url.lastPathComponent)."
+            return
+        }
+        model.jitLaunchScriptJs = data.base64EncodedString()
+        log("Custom JIT script set (\(url.lastPathComponent))")
+        message = "Using \(url.lastPathComponent)"
+    }
+
+    private func restore(from url: URL) {
+        let target = SideHubBackup.target(for: model)
+        guard !SideHubBackup.isInUse(target) else {
+            message = "Close \(target.name) first (hold three fingers on it), then restore."
+            return
+        }
+        message = "Restoring…"
         Task.detached(priority: .userInitiated) {
             do {
-                let url = try SideHubBackup.makeBackup(for: model)
+                try SideHubBackup.restore(backup: url, into: target)
+                await MainActor.run { log("Saves restored"); message = "Saves restored." }
+            } catch {
+                await MainActor.run { log("Restore failed: \(error.localizedDescription)"); message = error.localizedDescription }
+            }
+        }
+    }
+
+    private func backUp() {
+        message = "Backing up…"
+        let target = SideHubBackup.target(for: model)
+        Task.detached(priority: .userInitiated) {
+            do {
+                let url = try SideHubBackup.makeBackup(target)
                 await MainActor.run { log("Saves backed up"); message = nil; SideHubBackup.share(url) }
             } catch {
                 await MainActor.run { log("Backup failed: \(error.localizedDescription)"); message = error.localizedDescription }

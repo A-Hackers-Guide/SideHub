@@ -12,6 +12,7 @@ import SideHubJIT
 
 struct SideHubStatsView: View {
     @EnvironmentObject private var sharedModel: SharedModel
+    @Environment(\.colorScheme) private var colorScheme
     @State private var tick = 0
 
     private var rows: [(app: LCAppModel, seconds: Double, launches: Int)] {
@@ -42,7 +43,7 @@ struct SideHubStatsView: View {
                     }
                     ForEach(data.filter { $0.seconds >= 60 }, id: \.app) { row in
                         HStack(spacing: 12) {
-                            Image(uiImage: row.app.appInfo.iconIsDarkIcon(false))
+                            Image(uiImage: row.app.appInfo.iconIsDarkIcon(colorScheme == .dark))
                                 .resizable()
                                 .frame(width: 36, height: 36)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))

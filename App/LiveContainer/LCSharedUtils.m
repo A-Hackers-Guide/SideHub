@@ -57,10 +57,12 @@ NSString* FBSOpenApplicationOptionKeyPayloadURL = @"__PayloadURL";
     static dispatch_once_t once;
     static NSString *appGroupID = @"Unknown";
     dispatch_once(&once, ^{
-        NSArray* possibleAppGroups = @[
-            [@"group.com.SideStore.SideStore" stringByAppendingPathExtension:[self teamIdentifier]],
-            [@"group.com.rileytestut.AltStore" stringByAppendingPathExtension:[self teamIdentifier]]
-        ];
+        // SideHub: an unsigned or ad-hoc signed build has no team ID; don't crash, just skip these.
+        NSString *team = [self teamIdentifier];
+        NSArray* possibleAppGroups = team.length ? @[
+            [@"group.com.SideStore.SideStore" stringByAppendingPathExtension:team],
+            [@"group.com.rileytestut.AltStore" stringByAppendingPathExtension:team]
+        ] : @[];
         
         // we prefer app groups with "Apps" in it, which indicate this app group is actually used by the store.
         for (NSString *group in possibleAppGroups) {

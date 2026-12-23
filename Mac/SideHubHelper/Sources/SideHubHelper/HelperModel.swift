@@ -174,7 +174,6 @@ final class HelperModel: ObservableObject {
         }
         lastReinstallAttempt = Date()
         busy = "Building SideHub…"
-        defer { busy = nil }
         let derived = projectRoot.appendingPathComponent("build/dd-install")
         do {
             log("Building SideHub for \(device.name)")
@@ -191,14 +190,19 @@ final class HelperModel: ObservableObject {
             busy = "Installing on \(device.name)…"
             let app = derived.appendingPathComponent("Build/Products/Release-iphoneos/LiveContainer.app")
             try await DeviceControl.install(app: app, device: device)
-            lastMessage = "SideHub reinstalled on \(device.name) — signed for 7 more days"
+            let done = "SideHub reinstalled on \(device.name) — signed for 7 more days"
             notify("SideHub refreshed", "Reinstalled on \(device.name). Your apps and saves were kept.")
+            log(done)
+            // Not busy any more, or tick() would skip the status check it's here for.
+            busy = nil
             await tick()
+            lastMessage = done
         } catch {
+            busy = nil
             lastMessage = "Reinstall failed: \(error.localizedDescription)"
             notify("SideHub reinstall failed", "Open Xcode ▸ Settings ▸ Accounts and check you're signed in, then try again.")
+            log(lastMessage)
         }
-        log(lastMessage)
     }
 
     func setOpenAtLogin(_ on: Bool) {

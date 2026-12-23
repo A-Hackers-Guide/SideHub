@@ -3,7 +3,9 @@
 //  StikDebug
 //
 
+import Darwin
 import Foundation
+import Network
 import UIKit
 
 final class TunnelManager: ObservableObject {
@@ -23,12 +25,104 @@ final class TunnelManager: ObservableObject {
     private(set) var connectedConfiguration: DeviceConnectionContext.Configuration?
     private(set) var connectionID: UUID?
 
-    private init() {}
+    private let pathMonitor = NWPathMonitor()
+    private let pathQueue = DispatchQueue(label: "sidehub.tunnel.path")
+    private var lastPathSignature: String?
+    private var pathChangeWork: DispatchWorkItem?
+    private static let invalidationQueue = DispatchQueue(label: "sidehub.tunnel.invalidate", qos: .userInitiated)
 
-    func markDisconnected() {
+    private init() {
+        startMonitoringNetwork()
+    }
+
+    /// Marks the shared tunnel dead: status stops saying "ready" right away and the handles are
+    /// released (off the main thread, since a running device request holds them), so the next
+    /// connect builds a fresh tunnel instead of reusing a stale one.
+    func markDisconnected(reason: String = "marked disconnected") {
+        // Read without waiting for the tunnel lock; only this tunnel gets invalidated, never one
+        // that a reconnect installs afterwards.
+        let generation = JITEnableContext.shared.currentTunnelGeneration
+        Self.invalidationQueue.async {
+            JITEnableContext.shared.invalidateTunnel(generation: generation, reason: reason)
+        }
         runOnMain {
             self.setConnectionNotice(nil)
             self.isConnected = false
+            self.connectedConfiguration = nil
+            self.connectionID = nil
+        }
+    }
+
+    /// Drops the current tunnel and connects again without error UI. Used after returning from the
+    /// background, network changes and connection-type failures.
+    func reconnect(reason: String) {
+        runOnMain {
+            guard FileManager.default.fileExists(atPath: DeviceConnectionContext.Configuration().pairingFileURL.path) else { return }
+            SideHubNetLog.log("Reconnecting: \(reason)")
+            self.markDisconnected(reason: reason)
+            if self.isStarting {
+                self.restartPending = true
+            } else {
+                self.start(showErrorUI: false, reconnect: true)
+            }
+        }
+    }
+
+    // MARK: Network changes
+
+    private func startMonitoringNetwork() {
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            self?.pathDidChange(path)
+        }
+        pathMonitor.start(queue: pathQueue)
+    }
+
+    /// Wi-Fi / cellular / VPN (utun with an IPv4 address) as one comparable string.
+    private static func pathSignature(_ path: NWPath) -> String {
+        let wifi = path.availableInterfaces.contains { $0.type == .wifi }
+        let cellular = path.availableInterfaces.contains { $0.type == .cellular }
+        return "wifi=\(wifi) cellular=\(cellular) vpn=[\(vpnInterfaces().joined(separator: ","))]"
+    }
+
+    private static func vpnInterfaces() -> [String] {
+        var first: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&first) == 0 else { return [] }
+        defer { freeifaddrs(first) }
+        var names = Set<String>()
+        var current = first
+        while let interface = current {
+            defer { current = interface.pointee.ifa_next }
+            let name = String(cString: interface.pointee.ifa_name)
+            if name.hasPrefix("utun"), interface.pointee.ifa_flags & UInt32(IFF_UP) != 0,
+               interface.pointee.ifa_addr?.pointee.sa_family == UInt8(AF_INET) {
+                names.insert(name)
+            }
+        }
+        return names.sorted()
+    }
+
+    private func pathDidChange(_ path: NWPath) {
+        let signature = Self.pathSignature(path)
+        let previous = lastPathSignature
+        lastPathSignature = signature
+        guard let previous, previous != signature else { return }
+        SideHubNetLog.log("Network changed: \(previous) → \(signature)")
+        DispatchQueue.main.async {
+            // Debounced: interfaces often change several times in a row.
+            self.pathChangeWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.pathChangeWork = nil
+                guard self.isConnected || self.isStarting || self.isRetrying || self.lastError != nil else { return }
+                if UIApplication.shared.applicationState == .active {
+                    self.reconnect(reason: "network interfaces changed")
+                } else {
+                    // Reconnect when the app becomes active again.
+                    self.markDisconnected(reason: "network interfaces changed in the background")
+                }
+            }
+            self.pathChangeWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
         }
     }
 
@@ -147,7 +241,7 @@ final class TunnelManager: ObservableObject {
         isStarting = false
         if restartPending {
             restartPending = false
-            start()
+            start(showErrorUI: showErrorUI, reconnect: true)
             return
         }
 
@@ -260,6 +354,23 @@ func startTunnelInBackground(showErrorUI: Bool = true, reconnect: Bool = false) 
 
 func markTunnelDisconnected() {
     TunnelManager.shared.markDisconnected()
+}
+
+/// True for failures reaching the device (tunnel/socket/VPN), as opposed to errors from the app
+/// or script. Those are worth one retry with a fresh tunnel.
+func isTunnelConnectionFailure(_ error: Error) -> Bool {
+    if error is CancellationError { return false }
+    let nsError = error as NSError
+    if nsError.domain == "StikDebug",
+       nsError.code == JITEnableContext.tunnelNotConnectedCode || nsError.code == JITEnableContext.tunnelWaitTimeoutCode {
+        return true
+    }
+    if nsError.userInfo["ConnectionStage"] as? String == ConnectionDiagnostics.Stage.tunnel.rawValue { return true }
+    if nsError.domain == NSPOSIXErrorDomain { return true }
+    let text = nsError.localizedDescription.lowercased()
+    return ["socket", "connection reset", "broken pipe", "not connected", "timed out", "timedout",
+            "connection refused", "network is unreachable", "host is down", "unexpectedeof", "unexpected eof",
+            "failed to connect"].contains { text.contains($0) }
 }
 
 private func tunnelConnectionLogMessage(for error: NSError) -> String {

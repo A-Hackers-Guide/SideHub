@@ -14,6 +14,27 @@ final class RemotePairingPortResolver {
     static let fallback: UInt16 = 49152
     private static let stateLock = NSLock()
     private static var selectedEndpoint = "Not attempted yet"
+    /// Bonjour-discovered ports, reused until a handshake on them fails or the tunnel is invalidated,
+    /// so each JIT run doesn't spend up to 5 s browsing again.
+    private static var cachedPorts: [String: UInt16] = [:]
+
+    static func cachedPort(for targetIPAddress: String) -> UInt16? {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return cachedPorts[targetIPAddress]
+    }
+
+    static func invalidateCachedPort(for targetIPAddress: String? = nil) {
+        stateLock.lock()
+        if let targetIPAddress { cachedPorts[targetIPAddress] = nil } else { cachedPorts.removeAll() }
+        stateLock.unlock()
+    }
+
+    private static func cache(port: UInt16, for targetIPAddress: String) {
+        stateLock.lock()
+        cachedPorts[targetIPAddress] = port
+        stateLock.unlock()
+    }
 
     /// The precise port and discovery method used for the latest connection attempt.
     static var lastAttemptDescription: String {
@@ -51,8 +72,13 @@ final class RemotePairingPortResolver {
             NSLog("[StikDebug] Ignoring invalid manual Remote Pairing port: %@", override)
         }
 
+        if let cached = cachedPort(for: targetIPAddress) {
+            record(targetIPAddress: targetIPAddress, port: cached, source: "Cached")
+            return cached
+        }
         let started = DispatchTime.now()
         let result = discover(targetIPAddress: targetIPAddress, timeout: timeout)
+        if result.source == "Bonjour" { cache(port: result.port, for: targetIPAddress) }
         SideHubNetLog.log("Port discovery for \(targetIPAddress): \(result.source == "Bonjour" ? "found port \(result.port) via Bonjour" : "Bonjour found nothing usable, using fallback port \(result.port)") (\(SideHubNetLog.ms(since: started)))")
         record(targetIPAddress: targetIPAddress, port: result.port, source: result.source)
         return result.port
@@ -318,14 +344,29 @@ final class JITEnableContext {
         }
     }
 
-    private let syslogQueue = DispatchQueue(label: "com.stik.syslogrelay.queue")
     private var syslogStreaming = false
-    private var syslogClient: OpaquePointer?
+    /// Long-lived users of the shared handles (syslog streams), by tunnel generation, and the frees
+    /// that wait for them. Both guarded by tunnelLock.
+    private var tunnelUsers: [UInt64: Int] = [:]
+    private var deferredFrees: [UInt64: () -> Void] = [:]
     private var syslogLineHandler: SyslogLineHandler?
     private var syslogErrorHandler: SyslogErrorHandler?
 
-    var adapterHandle: OpaquePointer? { adapter }
-    var handshakeHandle: OpaquePointer? { handshake }
+    /// Bumped whenever the shared tunnel is replaced or invalidated. Written under tunnelLock and
+    /// generationLock; generationLock alone is enough to read it without waiting for tunnel users.
+    private var tunnelGeneration: UInt64 = 0
+    private let generationLock = NSLock()
+
+    private func bumpGenerationLocked() {
+        generationLock.lock()
+        tunnelGeneration &+= 1
+        generationLock.unlock()
+    }
+    /// Distinct code for "the shared tunnel isn't up" so callers can reconnect and retry.
+    static let tunnelNotConnectedCode = -20
+    /// Distinct code for giving up while another tunnel attempt was still running.
+    static let tunnelWaitTimeoutCode = -21
+    private var syslogSession: UInt64 = 0
 
     private init() {
         var path = Array(IdeviceLogFileManager.logURL.path.utf8CString)
@@ -443,8 +484,8 @@ final class JITEnableContext {
             throw makeError("Invalid target network address.", code: -18)
         }
         withUnsafeMutableBytes(of: &socketAddress) { _ = address.copyBytes(to: $0) }
-        SideHubNetLog.snapshot("Tunnel attempt to \(PairedDeviceDiscovery.numericHost(address) ?? deviceIP):\(remotePairingPort.map(String.init) ?? "?")")
-        SideHubNetLog.probe(address)
+        let endpointText = "\(PairedDeviceDiscovery.numericHost(address) ?? deviceIP):\(remotePairingPort.map(String.init) ?? "?")"
+        SideHubNetLog.log("Tunnel attempt to \(endpointText) (\(RemotePairingPortResolver.lastAttemptDescription))")
         let tunnelStarted = DispatchTime.now()
         var tunnel = TunnelHandles()
         let ffiError = (target?.hostname ?? hostname).withCString { hostname in
@@ -468,7 +509,14 @@ final class JITEnableContext {
             tunnel.free()
             let made = error(from: ffiError, fallback: "Failed to create tunnel")
             SideHubNetLog.log("Tunnel handshake failed after \(SideHubNetLog.ms(since: tunnelStarted)): \(SideHubNetLog.describe(made))")
-            throw ConnectionDiagnostics.annotate(error(from: ffiError, fallback: "Failed to create tunnel"), stage: .tunnel, targetIP: deviceIP, port: remotePairingPort)
+            // Network details only when something went wrong; they cost up to ~3.5 s.
+            SideHubNetLog.snapshot("After failed handshake to \(endpointText)")
+            SideHubNetLog.probe(address)
+            if target == nil {
+                // A stale cached port is a common cause; browse again next time.
+                RemotePairingPortResolver.invalidateCachedPort(for: deviceIP)
+            }
+            throw ConnectionDiagnostics.annotate(made, stage: .tunnel, targetIP: deviceIP, port: remotePairingPort)
         }
 
         SideHubNetLog.log("Tunnel handshake \(tunnel.adapter != nil && tunnel.handshake != nil ? "succeeded" : "returned no handles") after \(SideHubNetLog.ms(since: tunnelStarted))")
@@ -506,12 +554,14 @@ final class JITEnableContext {
     }
 
     func startTunnel(configuration: DeviceConnectionContext.Configuration = .init()) throws {
-        let deadline = DispatchTime.now() + .seconds(20)
+        // Longer than the worst case of one attempt with all its retries (port discovery,
+        // handshake, three loopback retries), so a waiter never gives up before the attempt does.
+        let deadline = DispatchTime.now() + .seconds(60)
         tunnelLock.lock()
         while let pending = tunnelAttempt {
             tunnelLock.unlock()
             guard pending.completion.wait(timeout: deadline) == .success else {
-                throw makeError("Timed out waiting for the tunnel connection", code: -19)
+                throw makeError("Timed out waiting for the tunnel connection", code: Self.tunnelWaitTimeoutCode)
             }
             if pending.configuration == configuration {
                 if let error = pending.error { throw error }
@@ -534,12 +584,12 @@ final class JITEnableContext {
         do {
             let tunnel = try openLocalTunnel(hostname: "StikDebug", configuration: configuration)
             tunnelLock.lock()
-            if let handshake { rsd_handshake_free(handshake) }
-            if let adapter { adapter_free(adapter) }
+            retireHandlesLocked(reason: "replaced by a new tunnel")
             adapter = tunnel.adapter
             handshake = tunnel.handshake
             tunnelConfiguration = configuration
             connectedDeveloperDiskImage = nil
+            bumpGenerationLocked()
             tunnelLock.unlock()
         } catch {
             attempt.error = error
@@ -559,6 +609,9 @@ final class JITEnableContext {
         }
     }
 
+    /// Runs `body` with the shared tunnel's handles while holding `tunnelLock`, so the handles
+    /// can't be freed (by invalidateTunnel or a new tunnel) while in use. `body` must not call
+    /// ensureTunnel/startTunnel/withConnectedTunnel/invalidateTunnel (NSLock isn't recursive).
     func withConnectedTunnel<T>(
         configuration: DeviceConnectionContext.Configuration,
         _ body: (OpaquePointer, OpaquePointer) throws -> T
@@ -570,6 +623,73 @@ final class JITEnableContext {
             throw CancellationError()
         }
         return try body(adapter, handshake)
+    }
+
+    /// Like withConnectedTunnel for the current settings, but reports a missing tunnel as a
+    /// connection error (code tunnelNotConnectedCode) instead of a cancellation.
+    func withCurrentTunnel<T>(_ body: (OpaquePointer, OpaquePointer) throws -> T) throws -> T {
+        let configuration = DeviceConnectionContext.Configuration()
+        tunnelLock.lock()
+        defer { tunnelLock.unlock() }
+        guard tunnelConfiguration == configuration, let adapter, let handshake else {
+            throw ConnectionDiagnostics.annotate(
+                makeError("Tunnel is not connected", code: Self.tunnelNotConnectedCode),
+                stage: .tunnel, targetIP: configuration.targetIPAddress)
+        }
+        return try body(adapter, handshake)
+    }
+
+    /// Generation of the shared tunnel; changes whenever it is replaced or invalidated.
+    var currentTunnelGeneration: UInt64 {
+        generationLock.lock()
+        defer { generationLock.unlock() }
+        return tunnelGeneration
+    }
+
+    /// Drops the shared tunnel (e.g. after the VPN or network changed) so the next user reconnects
+    /// instead of reusing dead handles. Blocks while a withConnectedTunnel body is running, so call
+    /// it off the main thread. With `generation`, does nothing if the tunnel was replaced since.
+    func invalidateTunnel(generation: UInt64? = nil, reason: String = "invalidated") {
+        tunnelLock.lock()
+        defer { tunnelLock.unlock() }
+        if let generation, generation != tunnelGeneration { return }
+        guard adapter != nil || handshake != nil || tunnelConfiguration != nil else { return }
+        retireHandlesLocked(reason: reason)
+        tunnelConfiguration = nil
+        connectedDeveloperDiskImage = nil
+        bumpGenerationLocked()
+        RemotePairingPortResolver.invalidateCachedPort()
+        SideHubNetLog.log("Tunnel \(reason); handles released")
+    }
+
+    /// Frees the current handles. Caller holds tunnelLock. If a syslog stream still uses them, the
+    /// stream is stopped and the handles are freed when it ends, so it never reads a freed adapter.
+    private func retireHandlesLocked(reason: String) {
+        let oldAdapter = adapter
+        let oldHandshake = handshake
+        adapter = nil
+        handshake = nil
+        guard oldAdapter != nil || oldHandshake != nil else { return }
+        let free = {
+            if let oldHandshake { rsd_handshake_free(oldHandshake) }
+            if let oldAdapter { adapter_free(oldAdapter) }
+        }
+        if syslogStreaming {
+            let errorHandler = syslogErrorHandler
+            syslogStreaming = false
+            syslogSession &+= 1
+            syslogLineHandler = nil
+            syslogErrorHandler = nil
+            if let errorHandler {
+                let error = makeError("Device log stream stopped: tunnel \(reason)", code: Self.tunnelNotConnectedCode)
+                DispatchQueue.main.async { errorHandler(error) }
+            }
+        }
+        if (tunnelUsers[tunnelGeneration] ?? 0) > 0 {
+            deferredFrees[tunnelGeneration] = free
+        } else {
+            free()
+        }
     }
 
     func cachedDeveloperDiskImage(
@@ -916,7 +1036,11 @@ final class JITEnableContext {
 
             let semaphore = DispatchSemaphore(value: 0)
             let didConfirmDetach = callback(pid, debugProxy, remoteServer, semaphore)
-            semaphore.wait()
+            // The script callback signals when it finishes; never hang the JIT queue forever.
+            if semaphore.wait(timeout: .now() + .seconds(30)) == .timedOut {
+                emitLog("JIT script did not finish within 30 s after its callback returned; detaching", logger: logger)
+                throw makeError("The JIT script didn't finish in time.", code: -22)
+            }
             if didConfirmDetach { return }
 
             var breakByte: UInt8 = 0x03
@@ -1061,33 +1185,59 @@ final class JITEnableContext {
         guard !syslogStreaming else { return }
 
         syslogStreaming = true
+        syslogSession &+= 1
+        let session = syslogSession
+        // One queue per stream: a stream stuck reading from a dead tunnel never blocks the next one.
+        let queue = DispatchQueue(label: "com.stik.syslogrelay.\(session)")
         syslogLineHandler = handler
         syslogErrorHandler = onError
 
-        syslogQueue.async { [weak self] in
+        queue.async { [weak self] in
             guard let self else { return }
-            guard let adapter = self.adapter, let handshake = self.handshake else {
-                self.handleSyslogFailure(self.makeError("Tunnel is not connected"))
+            var connected: OpaquePointer?
+            var generation: UInt64 = 0
+            do {
+                // Connect while holding the tunnel lock and register as a user of these handles;
+                // retiring them later ends this stream and defers their free until it has ended.
+                let ffiError = try self.withCurrentTunnel { adapter, handshake in
+                    let ffiError = syslog_relay_connect_rsd(adapter, handshake, &connected)
+                    if ffiError == nil, connected != nil {
+                        generation = self.tunnelGeneration
+                        self.tunnelUsers[generation, default: 0] += 1
+                    }
+                    return ffiError
+                }
+                if let ffiError {
+                    self.handleSyslogFailure(self.error(from: ffiError, fallback: "Failed to connect to syslog relay"), session: session)
+                    return
+                }
+            } catch {
+                self.handleSyslogFailure(error as NSError, session: session)
                 return
             }
-
-            var client: OpaquePointer?
-            if let ffiError = syslog_relay_connect_rsd(adapter, handshake, &client) {
-                self.handleSyslogFailure(self.error(from: ffiError, fallback: "Failed to connect to syslog relay"))
+            guard let client = connected else {
+                self.handleSyslogFailure(self.makeError("Failed to connect to syslog relay"), session: session)
                 return
             }
+            defer {
+                syslog_relay_client_free(client)
+                self.tunnelLock.lock()
+                let remaining = (self.tunnelUsers[generation] ?? 1) - 1
+                self.tunnelUsers[generation] = remaining > 0 ? remaining : nil
+                let deferredFree = remaining > 0 ? nil : self.deferredFrees.removeValue(forKey: generation)
+                self.tunnelLock.unlock()
+                deferredFree?()
+            }
 
-            self.syslogClient = client
-
-            while self.syslogStreaming, let client = self.syslogClient {
+            while self.syslogStreaming, self.syslogSession == session {
                 var message: UnsafeMutablePointer<CChar>?
                 let ffiError = syslog_relay_next(client, &message)
                 if let ffiError {
                     if let message {
                         idevice_string_free(message)
                     }
-                    self.handleSyslogFailure(self.error(from: ffiError, fallback: "Syslog relay read failed"))
-                    break
+                    self.handleSyslogFailure(self.error(from: ffiError, fallback: "Syslog relay read failed"), session: session)
+                    return
                 }
 
                 guard let message else {
@@ -1097,21 +1247,18 @@ final class JITEnableContext {
                 let line = String(cString: message)
                 idevice_string_free(message)
 
-                if let handler = self.syslogLineHandler {
+                if self.syslogSession == session, let handler = self.syslogLineHandler {
                     DispatchQueue.main.async {
                         handler(line)
                     }
                 }
             }
 
-            if let client = self.syslogClient {
-                syslog_relay_client_free(client)
+            if self.syslogSession == session {
+                self.syslogStreaming = false
+                self.syslogLineHandler = nil
+                self.syslogErrorHandler = nil
             }
-
-            self.syslogClient = nil
-            self.syslogStreaming = false
-            self.syslogLineHandler = nil
-            self.syslogErrorHandler = nil
         }
     }
 
@@ -1119,16 +1266,9 @@ final class JITEnableContext {
         guard syslogStreaming else { return }
 
         syslogStreaming = false
+        syslogSession &+= 1
         syslogLineHandler = nil
         syslogErrorHandler = nil
-
-        syslogQueue.async { [weak self] in
-            guard let self else { return }
-            if let syslogClient = self.syslogClient {
-                syslog_relay_client_free(syslogClient)
-                self.syslogClient = nil
-            }
-        }
     }
 
     private func runDebugSession(
@@ -1151,12 +1291,9 @@ final class JITEnableContext {
         emitLog("Debugger detach confirmed", logger: logger)
     }
 
-    private func handleSyslogFailure(_ error: NSError) {
+    private func handleSyslogFailure(_ error: NSError, session: UInt64) {
+        guard syslogSession == session else { return }
         syslogStreaming = false
-        if let syslogClient {
-            syslog_relay_client_free(syslogClient)
-            self.syslogClient = nil
-        }
 
         let errorHandler = syslogErrorHandler
         syslogLineHandler = nil

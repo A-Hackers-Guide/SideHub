@@ -25,6 +25,9 @@ struct SideHubSettingsView: View {
     @State private var pickingPairingFile = false
     @State private var backingUp = false
     @State private var message: String?
+    @State private var refreshMessage: String?
+    @State private var macMessage: String?
+    @State private var dataMessage: String?
 
     var body: some View {
         NavigationView {
@@ -144,7 +147,7 @@ struct SideHubSettingsView: View {
             Text("Connection & JIT")
         } footer: {
             Text(SideHubJIT.deviceNeedsJITScripts
-                 ? "Turn on LocalDevVPN, then SideHub connects to this iPhone's developer services by itself. This iPhone needs StikDebug JIT scripts, which SideHub picks automatically for supported apps such as emulators."
+                 ? "Turn on LocalDevVPN, then SideHub connects to this iPhone's developer services by itself. This iPhone only gives JIT to apps with a JIT script, which SideHub picks automatically for supported apps such as emulators."
                  : "Turn on LocalDevVPN, then SideHub connects to this iPhone's developer services by itself.")
             + Text(fullScreenApps ? "\n\nFull-screen apps have no buttons over them. To close one, hold three fingers on the screen." : "")
         }
@@ -163,12 +166,13 @@ struct SideHubSettingsView: View {
                 }
             Button {
                 UIPasteboard.general.string = "sidehub://refresh"
-                message = "Copied sidehub://refresh"
+                refreshMessage = "Copied sidehub://refresh"
             } label: { Label("Copy Siri & Shortcuts Link", systemImage: "link") }
+            if let refreshMessage { Text(refreshMessage).font(.caption).foregroundStyle(.secondary) }
         } header: {
             Text("Automatic refresh")
         } footer: {
-            Text("SideHub refreshes when you open it and in the background when it has under 3 days left. For a daily refresh, make a Shortcuts automation (Time of Day ▸ Run Immediately) that opens sidehub://refresh. Name the shortcut \"Refresh SideHub\" to use it with Siri.")
+            Text("SideHub refreshes when you open it and in the background when it has under 3 days left. For a daily refresh, make a Shortcuts automation (Time of Day ▸ Run Immediately) that opens sidehub://refresh. Or say \"Hey Siri, refresh my apps in SideHub\".")
         }
     }
 
@@ -180,8 +184,9 @@ struct SideHubSettingsView: View {
                            value: status.helperLastSeen.map { "Seen \($0.formatted(.relative(presentation: .named)))" } ?? "Not connected")
             Button {
                 status.refresh(connect: true)
-                message = status.notice ?? "Nothing new from the Mac"
+                macMessage = status.notice ?? "Nothing new from the Mac"
             } label: { Label("Check for Files from Mac", systemImage: "arrow.down.circle") }
+            if let macMessage { Text(macMessage).font(.caption).foregroundStyle(.secondary) }
         } header: {
             Text("Mac")
         } footer: {
@@ -205,7 +210,7 @@ struct SideHubSettingsView: View {
                             SideHubBackup.share(url)
                         case .failure(let error):
                             SideHubLog.log("backup", "Full backup failed: \(error.localizedDescription)")
-                            message = error.localizedDescription
+                            dataMessage = error.localizedDescription
                         }
                     }
                 }
@@ -221,10 +226,11 @@ struct SideHubSettingsView: View {
             } label: {
                 Label("Permissions for All Apps", systemImage: "checkmark.shield")
             }
+            if let dataMessage { Text(dataMessage).font(.caption).foregroundStyle(.secondary) }
         } header: {
             Text("Data")
         } footer: {
-            Text("Apps, their code and their saves live in SideHub's own folder on this iPhone. Back up a single app's saves by long-pressing it in Apps.")
+            Text("Apps, their code and their saves live in SideHub's own folder on this iPhone. Back Up Everything zips that folder (apps and their saves) so you can keep it in Files or on a Mac. Back up a single app's saves by long-pressing it in Apps.")
         }
     }
 
@@ -247,7 +253,7 @@ struct SideHubSettingsView: View {
     private var aboutSection: some View {
         Section {
             Button { showSetup = true } label: { Label("Setup Guide", systemImage: "checklist") }
-            LabeledContent("Version", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
+            LabeledContent("Version", value: Bundle.main.infoDictionary?["SHVersion"] as? String ?? "1.0")
         } footer: {
             Text("SideHub is built on LiveContainer, SideStore's SideSign and StikDebug (AGPL-3.0).")
         }
@@ -277,9 +283,13 @@ struct SideHubPairingControls: View {
                             .font(.callout)
                         HStack {
                             Button("Open Settings") {
-                                if let url = URL(string: "App-prefs:") ?? URL(string: UIApplication.openSettingsURLString) {
-                                    openURL(url)
-                                    SideHubPairing.didOpenSettings()
+                                // Try the Settings home page; fall back to SideHub's own settings page.
+                                guard let main = URL(string: "App-prefs:") else { return }
+                                openURL(main) { accepted in
+                                    if accepted { SideHubPairing.didOpenSettings(); return }
+                                    if let fallback = URL(string: UIApplication.openSettingsURLString) {
+                                        openURL(fallback) { ok in if ok { SideHubPairing.didOpenSettings() } }
+                                    }
                                 }
                             }
                             .buttonStyle(.borderedProminent)

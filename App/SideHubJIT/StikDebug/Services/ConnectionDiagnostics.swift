@@ -181,7 +181,10 @@ enum ConnectionDiagnostics {
         } else if !isLocal {
             problem = reachable == false ? .serviceUnreachable : .unknown
         } else if hasVPN == false || (hasVPN == true && loopback == false) {
-            problem = networkUnavailable ? .networkUnavailable : (hasVPN == false ? .noVPN : .vpnUnresponsive)
+            // The loopback VPN works in Airplane Mode (that's the recommended setup on cellular),
+            // so with no Wi-Fi and no cellular the fix is still the VPN, never "disable Airplane Mode".
+            _ = networkUnavailable
+            problem = hasVPN == false ? .noVPN : .vpnUnresponsive
         } else if cellular {
             problem = .cellular
         } else if loopback == true && reachable == false {
@@ -195,7 +198,7 @@ enum ConnectionDiagnostics {
     static func connectedNotice(targetIP: String, conditions: NetworkConditions?) -> String? {
         guard targetIP == DeviceConnectionContext.defaultTargetIPAddress,
               let conditions, !conditions.wifi, !conditions.cellular else { return nil }
-        return String(localized: "Connected over Airplane Mode. You can now disable Airplane Mode if you wish, StikDebug will remain connected.")
+        return String(localized: "Connected over Airplane Mode. You can now disable Airplane Mode if you wish, SideHub will remain connected.")
     }
 
     static func networkConditions() -> NetworkConditions? {

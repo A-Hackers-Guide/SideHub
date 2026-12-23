@@ -89,15 +89,21 @@ public enum SideHubJIT {
     /// Starts (or restarts) the loopback tunnel and Developer Disk Image mount. Safe to call often.
     @MainActor public static func connect(reconnect: Bool = false) {
         guard hasPairingFile else { return }
-        startTunnelInBackground(showErrorUI: false, reconnect: reconnect)
+        if reconnect {
+            // Drop the old tunnel first so nothing keeps using its (likely dead) handles.
+            TunnelManager.shared.reconnect(reason: "requested by SideHub")
+        } else {
+            startTunnelInBackground(showErrorUI: false, reconnect: false)
+        }
     }
 
     @MainActor public static var status: Status {
         guard hasPairingFile else { return .noPairingFile }
         let tunnel = TunnelManager.shared
+        // A (re)connect in progress means the old tunnel is being replaced: never report it ready.
+        if tunnel.isStarting || tunnel.isRetrying { return .connecting }
         if MountingProgress.shared.coolisMounted { return .ready }
         if tunnel.isConnected { return .preparing }
-        if tunnel.isStarting || tunnel.isRetrying { return .connecting }
         return .disconnected(tunnel.lastError?.localizedDescription)
     }
 
@@ -123,6 +129,18 @@ public enum SideHubJIT {
     public static func connectionAdvice(for error: Error) -> ConnectionAdvice {
         let nsError = error as NSError
         let target = DeviceConnectionContext.targetIPAddress
+        // "Not ready in time" is a timeout while SideHub was still connecting or mounting the disk
+        // image, not evidence of a network problem: don't run it through the network diagnosis.
+        if nsError.domain == "SideHub", nsError.code == JITExecution.deviceNotReadyCode {
+            let reason = nsError.userInfo["SideHubNotReadyReason"] as? String ?? "not ready"
+            let mounting = reason.contains("Disk Image")
+            return ConnectionAdvice(
+                title: mounting ? "Developer Disk Image isn't ready" : "SideHub is still connecting",
+                message: mounting
+                    ? "SideHub reached the iPhone but couldn't finish preparing its developer disk image. Check Settings ▸ Connection & JIT, then open the app again."
+                    : "The connection to the iPhone's developer services wasn't ready in time. Keep LocalDevVPN on, wait a few seconds, then open the app again in SideHub.",
+                detail: "timed out waiting: \(reason); tried \(RemotePairingPortResolver.lastAttemptDescription)")
+        }
         let diagnosis = ConnectionDiagnostics.diagnose(nsError, targetIP: target)
         let conditions = ConnectionDiagnostics.networkConditions()
         let onCellularOnly = conditions.map { $0.cellular && !$0.wifi } ?? false
@@ -188,7 +206,7 @@ public enum SideHubJIT {
     }
 
     /// Attaches the debugger to `pid`, enables JIT (running `script` on TXM devices) and detaches.
-    /// Waits up to ~20 s for the tunnel and disk image if they are still coming up.
+    /// Waits for the tunnel and disk image while they are still coming up (up to ~45–90 s).
     public static func enableJIT(pid: Int, bundleID: String?, appName: String?, script: Data?,
                                  log: (@Sendable (String) -> Void)? = nil) async throws {
         let script = script ?? appName.flatMap(bundledScript(forAppNamed:))

@@ -35,7 +35,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>LiveContainer</string>
+	<string>SideHub</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -225,6 +225,8 @@
 		<string>$(APP_GROUP_SIDESTORE)</string>
 		<string>$(APP_GROUP_ALTSTORE)</string>
 	</array>
+	<key>SHVersion</key>
+	<string>1.0</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

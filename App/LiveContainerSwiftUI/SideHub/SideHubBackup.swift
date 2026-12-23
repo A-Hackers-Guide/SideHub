@@ -20,18 +20,30 @@ enum SideHubBackup {
         }
     }
 
-    static func containerURL(for model: LCAppModel) -> URL? {
-        guard let folder = model.uiSelectedContainer?.folderName else { return nil }
-        let base = model.uiIsShared ? LCPath.lcGroupDataPath : LCPath.dataPath
-        let url = base.appendingPathComponent(folder, isDirectory: true)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    /// What a backup or restore needs, read from the app model on the main thread so the slow
+    /// file work can run in the background without touching the model.
+    struct Target: Sendable {
+        let container: URL?
+        let name: String
+        let folder: String?
+    }
+
+    @MainActor static func target(for model: LCAppModel) -> Target {
+        let folder = model.uiSelectedContainer?.folderName ?? model.appInfo.dataUUID
+        var container: URL?
+        if let folder {
+            let base = model.uiIsShared ? LCPath.lcGroupDataPath : LCPath.dataPath
+            let url = base.appendingPathComponent(folder, isDirectory: true)
+            container = FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+        return Target(container: container, name: model.appInfo.displayName() ?? "App", folder: folder)
     }
 
     /// Zips the app's data container into a temporary file named after the app.
-    static func makeBackup(for model: LCAppModel) throws -> URL {
-        guard let container = containerURL(for: model) else { throw BackupError.noContainer }
+    static func makeBackup(_ target: Target) throws -> URL {
+        guard let container = target.container else { throw BackupError.noContainer }
         let stamp = Date().formatted(.iso8601.year().month().day())
-        let safeName = model.appInfo.displayName().replacingOccurrences(of: "/", with: "-")
+        let safeName = target.name.replacingOccurrences(of: "/", with: "-")
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName) saves \(stamp).zip")
         try zip(directory: container, to: dest)
         return dest
@@ -45,8 +57,8 @@ enum SideHubBackup {
         return dest
     }
 
-    static func restore(backup zipURL: URL, into model: LCAppModel) throws {
-        guard let container = containerURL(for: model) else { throw BackupError.noContainer }
+    static func restore(backup zipURL: URL, into target: Target) throws {
+        guard let container = target.container else { throw BackupError.noContainer }
         let accessing = zipURL.startAccessingSecurityScopedResource()
         defer { if accessing { zipURL.stopAccessingSecurityScopedResource() } }
 
@@ -101,8 +113,8 @@ enum SideHubBackup {
     }
 
     /// True while the app's saves are open in a running copy of the app.
-    static func isInUse(_ model: LCAppModel) -> Bool {
-        guard let folder = model.uiSelectedContainer?.folderName ?? model.appInfo.dataUUID else { return false }
+    static func isInUse(_ target: Target) -> Bool {
+        guard let folder = target.folder else { return false }
         return LCSharedUtils.getContainerUsingLCScheme(withFolderName: folder) != nil
     }
 
@@ -123,6 +135,8 @@ enum SideHubBackup {
         var top = root
         while let presented = top.presentedViewController { top = presented }
         let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        // The zip is a temporary copy; remove it once the share sheet is done with it.
+        vc.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: url) }
         vc.popoverPresentationController?.sourceView = top.view
         vc.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
         top.present(vc, animated: true)

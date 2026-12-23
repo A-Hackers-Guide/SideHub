@@ -80,7 +80,7 @@ struct SideHubSetupView: View {
             Text("All your sideloaded apps, in one app.")
                 .font(.title.bold())
             bullet("shippingbox.fill", "Unlimited apps", "Apps run inside SideHub, so the 3-app limit doesn't apply. Their code and saves stay in SideHub's folder on this iPhone.")
-            bullet("bolt.fill", "Tap to launch with JIT", "SideHub enables JIT itself with StikDebug's engine.")
+            bullet("bolt.fill", "Tap to launch with JIT", "SideHub turns on JIT by itself, no other app needed.")
             bullet("arrow.clockwise", "Stays signed", "SideHub signs in to Apple itself and renews its own signing, with alerts, Shortcuts and your Mac as backups.")
         }
     }
@@ -132,10 +132,10 @@ struct SideHubSetupView: View {
     private var macHelper: some View {
         VStack(alignment: .leading, spacing: 16) {
             header("laptopcomputer.and.iphone", "Connect your Mac (optional)",
-                   "SideHub Helper lives in your Mac's menu bar and opens at login. It makes your pairing file, sends it here, warns you before SideHub expires, and can reinstall SideHub over USB or Wi-Fi if it ever does.")
+                   "SideHub Helper lives in your Mac's menu bar and opens at login. It warns you before SideHub expires and reinstalls SideHub over USB or Wi-Fi if it ever does, so it never stops working.")
             numbered(1, "On your Mac, open SideHub Helper (installed by scripts/setup.sh).")
-            numbered(2, "Plug this iPhone in once, tap Trust, and keep it unlocked.")
-            numbered(3, "In the helper's menu, choose Send Pairing File to iPhone.")
+            numbered(2, "Plug this iPhone in once, tap Trust, and keep it unlocked. After that, Wi-Fi is enough.")
+            numbered(3, "That's it. The helper checks this iPhone by itself. JIT pairing is done on the iPhone in the previous step.")
             Button { status.refresh(connect: true); message = status.notice ?? (SideHubJIT.hasPairingFile ? "Pairing file found ✓" : "Nothing received yet") } label: {
                 Label("Check for files from Mac", systemImage: "arrow.down.circle")
             }
@@ -162,7 +162,7 @@ struct SideHubSetupView: View {
             Text("Daily auto-refresh with Shortcuts").font(.headline)
             numbered(1, "Shortcuts ▸ Automation ▸ + ▸ Time of Day (e.g. 3:00 AM, Daily) ▸ Run Immediately.")
             numbered(2, "Add the action Open URL with sidehub://refresh. Keep LocalDevVPN on.")
-            numbered(3, "Name the shortcut \"Refresh SideHub\" to run it with Siri.")
+            numbered(3, "Or just say \"Hey Siri, refresh my apps in SideHub\".")
             Button { openURL(URL(string: "shortcuts://")!) } label: { Label("Open Shortcuts", systemImage: "square.2.layers.3d") }
                 .buttonStyle(.bordered)
         }

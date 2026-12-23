@@ -52,7 +52,35 @@ public enum SideHubLog {
             } else {
                 try? Data(line.utf8).write(to: url)
             }
+            scheduleChangeNotification()
+        }
+    }
+
+    // didChange is posted at most twice a second, however fast lines arrive. Guarded by `queue`.
+    private static var notifyScheduled = false
+
+    private static func scheduleChangeNotification() {
+        guard !notifyScheduled else { return }
+        notifyScheduled = true
+        queue.asyncAfter(deadline: .now() + 0.5) {
+            notifyScheduled = false
             DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
+        }
+    }
+
+    /// The newest `maxBytes` of the log (starting at a line boundary), without reading the whole file.
+    public static func readTail(maxBytes: Int = 200 * 1024) -> (text: String, truncated: Bool) {
+        queue.sync {
+            guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return ("", false) }
+            defer { try? handle.close() }
+            let size = (try? handle.seekToEnd()) ?? 0
+            let start = size > UInt64(maxBytes) ? size - UInt64(maxBytes) : 0
+            try? handle.seek(toOffset: start)
+            var data = (try? handle.readToEnd()) ?? Data()
+            if start > 0, let newline = data.firstIndex(of: UInt8(ascii: "\n")) {
+                data = data.subdata(in: data.index(after: newline)..<data.endIndex)
+            }
+            return (String(decoding: data, as: UTF8.self), start > 0)
         }
     }
 

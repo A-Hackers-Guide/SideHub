@@ -51,9 +51,16 @@ enum Shell {
             process.standardOutput = out
             process.standardError = out
             let buffer = LockedData()
+            // Signalled when the pipe reaches EOF. Children (e.g. xcodebuild's helpers) can keep the
+            // write end open after the tool exits, so never block on readDataToEndOfFile.
+            let eof = DispatchSemaphore(value: 0)
             out.fileHandleForReading.readabilityHandler = { handle in
                 let chunk = handle.availableData
-                guard !chunk.isEmpty else { return }
+                guard !chunk.isEmpty else {
+                    handle.readabilityHandler = nil
+                    eof.signal()
+                    return
+                }
                 buffer.append(chunk)
                 if let onLine, let text = String(data: chunk, encoding: .utf8) {
                     text.split(separator: "\n").forEach { onLine(String($0)) }
@@ -63,8 +70,10 @@ enum Shell {
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: timer)
             process.terminationHandler = { p in
                 timer.cancel()
+                // Give the handler a moment to deliver the last output, then stop reading.
+                _ = eof.wait(timeout: .now() + 2)
                 out.fileHandleForReading.readabilityHandler = nil
-                buffer.append(out.fileHandleForReading.readDataToEndOfFile())
+                try? out.fileHandleForReading.close()
                 let text = String(data: buffer.data, encoding: .utf8) ?? ""
                 if p.terminationStatus == 0 {
                     continuation.resume(returning: text)
@@ -73,7 +82,13 @@ enum Shell {
                     continuation.resume(throwing: DeviceError.command(tail.isEmpty ? "exit \(p.terminationStatus)" : tail))
                 }
             }
-            do { try process.run() } catch { continuation.resume(throwing: error) }
+            do {
+                try process.run()
+            } catch {
+                out.fileHandleForReading.readabilityHandler = nil
+                timer.cancel()
+                continuation.resume(throwing: error)
+            }
         }
     }
 

@@ -42,6 +42,8 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     // ipa choosing stuff
     @State var choosingIPA = false
     @State var errorShow = false
+    /// SideHub notices (JIT notes, restore results) use their own title instead of "Error".
+    @State var alertTitle: String? = nil
     @State var errorInfo = ""
     
     // ipa installing stuff
@@ -146,7 +148,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                             SideHubAppGrid(apps: filteredApps,
                                            onLaunch: { app in await sideHubLaunch(app) },
                                            onSettings: { app in sideHubOptionsApp = app },
-                                           onError: { message in errorInfo = message; errorShow = true })
+                                           onError: { message in alertTitle = "SideHub"; errorInfo = message; errorShow = true })
                         }
                     }
                     .padding()
@@ -250,8 +252,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
-        .alert("lc.common.error".loc, isPresented: $errorShow){
+        .alert(alertTitle ?? "lc.common.error".loc, isPresented: $errorShow){
             Button("lc.common.ok".loc, action: {
+                alertTitle = nil
             })
             Button("lc.common.copy".loc, action: {
                 copyError()
@@ -363,7 +366,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }) {
             SideHubSetupView()
         }
-        .sheet(isPresented: $showSideHubPermissions) {
+        .sheet(isPresented: $showSideHubPermissions, onDismiss: {
+            UserDefaults.standard.set(true, forKey: SideHubPermissions.askedKey)
+        }) {
             NavigationStack { SideHubPermissionsView() }
         }
         .sheet(isPresented: $helpPresent) {
@@ -467,7 +472,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         }
         applySideHubJITDefault()
         SideHubStatus.shared.start()
-        SideHubLog.log("app", "SideHub \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") opened on iOS \(UIDevice.current.systemVersion)")
+        SideHubLog.log("app", "SideHub \(Bundle.main.infoDictionary?["SHVersion"] as? String ?? "1.0") opened on iOS \(UIDevice.current.systemVersion)")
         if !setupComplete { showSideHubSetup = true }
         else if !UserDefaults.standard.bool(forKey: SideHubPermissions.askedKey) { showSideHubPermissions = true }
         Task { await SideHubRefresh.refreshIfNeeded(interactive: false) }
@@ -489,6 +494,9 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             guard let key = app.appInfo.relativeBundlePath, !decided.contains(key) else { continue }
             decided.insert(key)
             guard jitByDefault else { continue }
+            // On iPhones that only allow scripted JIT, turning it on for an app without a script just fails.
+            if SideHubJIT.deviceNeedsJITScripts, app.jitLaunchScriptJs == nil,
+               SideHubJIT.bundledScript(forAppNamed: app.appInfo.displayName() ?? "") == nil { continue }
             app.uiIsJITNeeded = true
             SideHubLog.log("apps", "JIT turned on for \(app.appInfo.displayName() ?? key)")
         }
@@ -496,8 +504,10 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     }
 
     @MainActor static var launchStarted: [String: Date] = [:]
+    /// Apps whose launch is in progress right now, so a double tap can't start two copies on the same saves.
+    @MainActor static var launching = Set<String>()
 
-    func sideHubLaunch(_ app: LCAppModel) async {
+    func sideHubLaunch(_ app: LCAppModel, containerFolderName: String? = nil, urlStr: String? = nil, forceJIT: Bool? = nil) async {
         if app.appInfo.isLocked && !sharedModel.isHiddenAppUnlocked {
             do {
                 if !(try await LCUtils.authenticateUser()) { return }
@@ -508,6 +518,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             }
         }
         let name = app.appInfo.displayName() ?? "app"
+        let key = app.appInfo.relativeBundlePath ?? name
+        guard Self.launching.insert(key).inserted else {
+            SideHubLog.log("apps", "\(name) is already launching; ignoring tap")
+            return
+        }
+        defer { Self.launching.remove(key) }
         if app.isAppRunning {
             // A launch that never finished (e.g. the app quit while starting) must not block it forever.
             if let started = Self.launchStarted[name], Date().timeIntervalSince(started) < 30 {
@@ -520,7 +536,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         Self.launchStarted[name] = Date()
         SideHubLog.log("apps", "Launching \(name)\(app.uiIsJITNeeded ? " with JIT" : "")")
         do {
-            try await app.runApp()
+            try await app.runApp(containerFolderName: containerFolderName, urlStr: urlStr, forceJIT: forceJIT)
         } catch {
             SideHubLog.log("apps", "Launch failed: \(error.localizedDescription)")
             errorInfo = error.localizedDescription
@@ -1091,12 +1107,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             return
         }
 
-        do {
-            try await appFound.runApp(multitask: nil, containerFolderName: container, urlStr: urlStr, forceJIT: forceJIT)
-        } catch {
-            errorInfo = error.localizedDescription
-            errorShow = true
-        }
+        await sideHubLaunch(appFound, containerFolderName: container, urlStr: urlStr, forceJIT: forceJIT)
         
     }
     
@@ -1143,6 +1154,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
     func jitLaunch(withPID pid: Int, withScript script: String? = nil, appName: String) async {
         if JITEnablerType(rawValue: LCUtils.appGroupUserDefault.integer(forKey: "LCJITEnablerType")) == .BuiltIn {
             await SideHubJITBridge.enableJIT(pid: pid, script: script, appName: appName) { message in
+                alertTitle = "JIT"
                 errorInfo = message
                 errorShow = true
             }

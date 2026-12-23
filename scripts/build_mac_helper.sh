@@ -4,9 +4,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
 cd Mac/SideHubHelper
-swift build -c release 2>&1 | grep -E "error|Build complete" || true
+BUILD_LOG="$(mktemp -t sidehub-helper-build)"
+if ! swift build -c release >"$BUILD_LOG" 2>&1; then
+    grep -E "error" "$BUILD_LOG" || tail -n 30 "$BUILD_LOG"
+    echo "Helper build failed (full log: $BUILD_LOG)"
+    exit 1
+fi
+grep -E "Build complete" "$BUILD_LOG" || true
+rm -f "$BUILD_LOG"
 BIN="$(swift build -c release --show-bin-path)/SideHubHelper"
-[ -x "$BIN" ] || { echo "Helper build failed"; exit 1; }
+[ -x "$BIN" ] || { echo "Helper build failed: $BIN missing"; exit 1; }
 
 APP="$ROOT/build/SideHub Helper.app"
 rm -rf "$APP"

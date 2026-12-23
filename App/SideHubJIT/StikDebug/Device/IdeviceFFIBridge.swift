@@ -74,12 +74,14 @@ private enum IdeviceBridge {
         return value
     }
 
+    /// Runs `body` with the shared tunnel's handles, holding the tunnel lock so they can't be freed
+    /// mid-use. `body` must not re-enter the tunnel API (ensureTunnel, withTunnelHandles, …).
     static func withTunnelHandles<T>(
         for context: JITEnableContext,
         _ body: (OpaquePointer, OpaquePointer) throws -> T
     ) throws -> T {
-        let handles = try activeTunnelHandles(for: context)
-        return try body(handles.adapter, handles.handshake)
+        try context.ensureTunnel()
+        return try context.withCurrentTunnel(body)
     }
 
     static func connectClient(
@@ -258,16 +260,6 @@ private enum IdeviceBridge {
         return result
     }
 
-    static func activeTunnelHandles(for context: JITEnableContext) throws -> (adapter: OpaquePointer, handshake: OpaquePointer) {
-        try context.ensureTunnel()
-
-        guard let adapterHandle = context.adapterHandle,
-              let handshakeHandle = context.handshakeHandle else {
-            throw makeError(message: "Tunnel is not connected")
-        }
-
-        return (adapterHandle, handshakeHandle)
-    }
 }
 
 extension JITEnableContext {

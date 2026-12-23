@@ -123,7 +123,8 @@ struct LCTabView: View {
     }
     
     func dispatchURL(url: URL) {
-        if url.scheme?.lowercased() == "sidehub" {
+        let sideHubHosts: Set<String> = ["refresh", "settings", "widgets", "stats", "status", "apps"]
+        if url.scheme?.lowercased() == "sidehub", sideHubHosts.contains(url.host?.lowercased() ?? "") {
             // sidehub://refresh — for Siri, Shortcuts automations and the Mac helper
             SideHubLog.log("refresh", "Opened \(url.absoluteString)")
             if url.host?.lowercased() == "refresh" {
@@ -137,6 +138,8 @@ struct LCTabView: View {
                 sharedModel.selectedTab = .stats
             } else if url.host?.lowercased() == "status" {
                 sharedModel.selectedTab = .status
+            } else if url.host?.lowercased() == "apps" {
+                sharedModel.selectedTab = .apps
             }
             return
         }
@@ -185,7 +188,7 @@ struct LCTabView: View {
         var errorStr = UserDefaults.standard.string(forKey: "error")
         
         if errorStr == nil && UserDefaults.standard.bool(forKey: "SigningInProgress") {
-            errorStr = "lc.signer.crashDuringSignErr".loc
+            errorStr = "SideHub closed unexpectedly while signing an app last time. If an app won't open, delete it and add it again."
             UserDefaults.standard.removeObject(forKey: "SigningInProgress")
         }
         
@@ -275,7 +278,7 @@ struct LCTabView: View {
     func checkGetTaskAllow() {
         let task = SecTaskCreateFromSelf(nil)
         guard let value = SecTaskCopyValueForEntitlement(task, "get-task-allow" as CFString, nil), (value.takeRetainedValue() as? NSNumber)?.boolValue ?? false else {
-            errorInfo = "lc.settings.notDevCert".loc
+            errorInfo = "SideHub isn't signed with a development certificate, so JIT and app signing may not work. Reinstall SideHub from Xcode or let SideHub Helper on your Mac reinstall it."
             errorShow = true
             return
         }

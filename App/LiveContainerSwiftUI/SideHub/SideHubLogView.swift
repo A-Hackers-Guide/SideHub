@@ -26,7 +26,7 @@ struct SideHubLogView: View {
                 load { proxy.scrollTo("end") }
             }
             .onReceive(NotificationCenter.default.publisher(for: SideHubLog.didChange)
-                        .debounce(for: .milliseconds(500), scheduler: RunLoop.main)) { _ in
+                        .throttle(for: .seconds(1), scheduler: RunLoop.main, latest: true)) { _ in
                 load { proxy.scrollTo("end") }
             }
         }
@@ -45,13 +45,13 @@ struct SideHubLogView: View {
         }
     }
 
-    /// Reads off the main thread and shows only the newest part, so a long log never stalls the UI.
+    /// Reads only the newest ~200 KB off the main thread, so a long log never stalls the UI.
     private func load(then done: (() -> Void)? = nil) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let full = SideHubLog.read()
-            let tail = full.count > 150_000 ? "…older lines are in the shared file…\n" + full.suffix(150_000) : full
+            let tail = SideHubLog.readTail(maxBytes: 200 * 1024)
+            let shown = tail.truncated ? "…older lines are in the shared file…\n" + tail.text : tail.text
             DispatchQueue.main.async {
-                text = String(tail)
+                text = shown
                 done?()
             }
         }

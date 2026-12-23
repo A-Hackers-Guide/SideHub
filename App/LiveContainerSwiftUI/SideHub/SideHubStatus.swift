@@ -32,6 +32,8 @@ final class SideHubStatus: ObservableObject {
 
     private var cancellables = Set<AnyCancellable>()
     private var started = false
+    /// When the app last went to the background; the tunnel usually dies after a while there.
+    private var enteredBackgroundAt: Date?
 
     private init() {}
 
@@ -45,8 +47,11 @@ final class SideHubStatus: ObservableObject {
         SideHubJIT.statusChanges
             .sink { [weak self] in self?.refreshJIT() }
             .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
+            .sink { [weak self] _ in self?.enteredBackgroundAt = Date() }
+            .store(in: &cancellables)
         NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in self?.refresh(connect: true) }
+            .sink { [weak self] _ in self?.didBecomeActive() }
             .store(in: &cancellables)
         NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)
             .sink { [weak self] _ in self?.writeStatusFile() }
@@ -64,6 +69,20 @@ final class SideHubStatus: ObservableObject {
         refreshJIT()
         scheduleExpiryNotifications()
         writeStatusFile()
+    }
+
+    private func didBecomeActive() {
+        let away = enteredBackgroundAt.map { Date().timeIntervalSince($0) } ?? 0
+        enteredBackgroundAt = nil
+        if away > 20 {
+            // iOS suspends the tunnel's sockets in the background; a "connected" tunnel from before
+            // is usually dead now, so build a fresh one instead of reporting a stale "JIT ready".
+            SideHubLog.log("jit", "Back after \(Int(away)) s in the background; reconnecting")
+            SideHubJIT.connect(reconnect: true)
+            refresh(connect: false)
+        } else {
+            refresh(connect: true)
+        }
     }
 
     private func refreshJIT() {
@@ -144,7 +163,7 @@ final class SideHubStatus: ObservableObject {
     }
 
     var expiryText: String {
-        guard let expiry else { return "Signing date unknown" }
+        guard let expiry else { return SideHubAccount.shared.isSignedIn ? "Signing date unknown" : "Not signed in" }
         let remaining = expiry.timeIntervalSinceNow
         if remaining <= 0 { return "Expired — refresh now" }
         let days = Int(remaining / 86_400), hours = Int(remaining.truncatingRemainder(dividingBy: 86_400) / 3600)

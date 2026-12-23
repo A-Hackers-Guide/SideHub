@@ -17,16 +17,50 @@ enum JITExecution {
     ) -> Outcome {
         let keepAlive = DebugKeepAliveLease(usesBackgroundRuntime: usesBackgroundRuntime)
         defer { keepAlive.invalidate() }
+        var failure: Error?
+        var scriptStarted = false
+        var deviceWasReady = false
+        for attempt in 0..<2 {
+            failure = runOnce(bundleID: bundleID, pid: pid, scriptData: scriptData, scriptName: scriptName,
+                              keepAlive: keepAlive, scriptStarted: &scriptStarted, deviceWasReady: &deviceWasReady,
+                              onScriptReady: onScriptReady)
+            // Retry only when the tunnel looked ready but the device link failed (a stale tunnel),
+            // never after a script started or when the tunnel couldn't be built at all.
+            guard attempt == 0, let error = failure, deviceWasReady, !scriptStarted,
+                  isTunnelConnectionFailure(error) else { break }
+            // The tunnel or VPN went stale (e.g. after the app was in the background): rebuild it once.
+            SideHubNetLog.log("JIT run hit a connection error; reconnecting and trying once more")
+            TunnelManager.shared.reconnect(reason: "JIT run failed with a connection error")
+        }
+        if let failure { LogManager.shared.addErrorLog(failure.localizedDescription) }
+        let (work, activityEnd) = keepAlive.complete(error: failure)
+        return Outcome(work: work, error: failure, activityEnd: activityEnd)
+    }
+
+    private static func runOnce(
+        bundleID: String?,
+        pid: Int?,
+        scriptData: Data?,
+        scriptName: String?,
+        keepAlive: DebugKeepAliveLease,
+        scriptStarted: inout Bool,
+        deviceWasReady: inout Bool,
+        onScriptReady: @escaping (RunJSViewModel) -> Void
+    ) -> Error? {
         let failure: Error?
+        let started = ScriptStartFlag()
+        defer { scriptStarted = started.value }
         do {
             let waitStarted = DispatchTime.now()
+            deviceWasReady = false
             let configuration = try waitForDevice()
+            deviceWasReady = true
             SideHubNetLog.log("Device ready for JIT after \(SideHubNetLog.ms(since: waitStarted)) (tunnel up, disk image mounted)")
             let script = scriptData.map { (data: $0, name: scriptName ?? bundleID ?? "Script") }
                 ?? bundleID.flatMap { ScriptStore.preferredScript(for: $0) }
             let callback: DebugAppCallback? = if ProcessInfo.processInfo.hasTXM, let script {
                 scriptCallback(data: script.data, name: script.name, resumeBundleID: pid == nil ? nil : bundleID,
-                               keepAlive: keepAlive, onScriptReady: onScriptReady)
+                               keepAlive: keepAlive, started: started, onScriptReady: onScriptReady)
             } else {
                 nil
             }
@@ -58,17 +92,23 @@ enum JITExecution {
             ])
         } catch {
             SideHubNetLog.log("JIT run failed: \(SideHubNetLog.describe(error))")
-            LogManager.shared.addErrorLog(error.localizedDescription)
             failure = error
         }
-        let (work, activityEnd) = keepAlive.complete(error: failure)
-        return Outcome(work: work, error: failure, activityEnd: activityEnd)
+        return failure
+    }
+
+    private final class ScriptStartFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var started = false
+        var value: Bool { lock.lock(); defer { lock.unlock() }; return started }
+        func set() { lock.lock(); started = true; lock.unlock() }
     }
 
     private static func scriptCallback(data: Data, name: String, resumeBundleID: String?,
-                                       keepAlive: DebugKeepAliveLease,
+                                       keepAlive: DebugKeepAliveLease, started: ScriptStartFlag,
                                        onScriptReady: @escaping (RunJSViewModel) -> Void) -> DebugAppCallback {
         { pid, debugProxy, remoteServer, semaphore in
+            started.set()
             let model = RunJSViewModel(pid: Int(pid), debugProxy: debugProxy, remoteServer: remoteServer,
                                        semaphore: semaphore, resumeBundleID: resumeBundleID)
             var succeeded = false
@@ -91,18 +131,30 @@ enum JITExecution {
         }
     }
 
+    /// Distinct code for "the tunnel / disk image wasn't ready in time".
+    static let deviceNotReadyCode = -30
+
     private static func waitForDevice() throws -> DeviceConnectionContext.Configuration {
         let configuration = DispatchQueue.main.sync {
             let configuration = DeviceConnectionContext.Configuration()
             startTunnelInBackground(showErrorUI: false)
             return configuration
         }
-        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
-        repeat {
+        // A tunnel attempt with all its retries can take ~45 s, so wait while it is still working
+        // (up to 90 s) and stop as soon as it has finished without a usable connection.
+        let started = ContinuousClock.now
+        let softDeadline = started.advanced(by: .seconds(45))
+        let hardDeadline = started.advanced(by: .seconds(90))
+        var idleSince: ContinuousClock.Instant?
+        var reason = "tunnel not connected"
+        while true {
             let state = DispatchQueue.main.sync {
                 let tunnel = TunnelManager.shared
-                return (ready: MountingProgress.shared.coolisMounted && tunnel.connectedConfiguration == configuration,
-                        error: tunnel.lastError)
+                let mount = MountingProgress.shared
+                return (ready: mount.coolisMounted && tunnel.connectedConfiguration == configuration,
+                        error: tunnel.lastError,
+                        working: tunnel.isStarting || tunnel.isRetrying || mount.isMounting,
+                        connected: tunnel.isConnected)
             }
             guard configuration == .init() else { throw CancellationError() }
             if let error = state.error {
@@ -110,11 +162,24 @@ enum JITExecution {
                 throw error
             }
             if state.ready { return configuration }
+            let now = ContinuousClock.now
+            if state.working {
+                idleSince = nil
+            } else {
+                // Finished without a usable connection (e.g. the disk image mount failed or the
+                // tunnel was dropped): give it a few seconds to start the next step, then stop.
+                reason = state.connected ? "Developer Disk Image not mounted" : "tunnel not connected"
+                let since = idleSince ?? now
+                idleSince = since
+                if since.duration(to: now) > .seconds(5) { break }
+            }
+            if now >= hardDeadline || (now >= softDeadline && !state.working) { break }
             Thread.sleep(forTimeInterval: 0.2)
-        } while ContinuousClock.now < deadline
-        SideHubNetLog.log("Waiting for device: timed out after 20 s (tunnel or disk image not ready)")
-        throw NSError(domain: "StikDebug", code: -1, userInfo: [
-            NSLocalizedDescriptionKey: "The device connection or Developer Disk Image wasn’t ready in time. Wait for StikDebug to finish connecting, then try again.".localized
+        }
+        SideHubNetLog.log("Waiting for device: gave up after \(started.duration(to: .now)) (\(reason))")
+        throw NSError(domain: "SideHub", code: deviceNotReadyCode, userInfo: [
+            NSLocalizedDescriptionKey: "The device connection or Developer Disk Image wasn’t ready in time. Wait for SideHub to finish connecting, then try again.",
+            "SideHubNotReadyReason": reason,
         ])
     }
 }
