@@ -104,6 +104,9 @@ public enum SideHubJIT {
         if tunnel.isStarting || tunnel.isRetrying { return .connecting }
         if MountingProgress.shared.coolisMounted { return .ready }
         if tunnel.isConnected { return .preparing }
+        if tunnel.isWaitingForNonCellular {
+            return .disconnected("On cellular only. iOS allows JIT on Wi-Fi or in Airplane Mode; SideHub connects by itself then.")
+        }
         return .disconnected(tunnel.lastError?.localizedDescription)
     }
 

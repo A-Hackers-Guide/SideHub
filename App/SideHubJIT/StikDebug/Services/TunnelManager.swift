@@ -19,6 +19,10 @@ final class TunnelManager: ObservableObject {
     @Published private(set) var lastError: NSError?
     @Published private(set) var lastDiagnosis: ConnectionDiagnosis?
     @Published private(set) var connectionNotice: String?
+    /// True while an automatic connect was skipped because cellular is the only network. iOS's
+    /// developer service refuses connections that ride on cellular ("prohibited types: cellular"),
+    /// so trying only fails; the tunnel connects by itself once Wi-Fi or Airplane Mode is on.
+    @Published private(set) var isWaitingForNonCellular = false
     private var noticeDismissal: DispatchWorkItem?
     private var restartPending = false
     private var isRefreshingDiagnosis = false
@@ -125,7 +129,8 @@ final class TunnelManager: ObservableObject {
             let work = DispatchWorkItem { [weak self] in
                 guard let self else { return }
                 self.pathChangeWork = nil
-                guard self.isConnected || self.isStarting || self.isRetrying || self.lastError != nil else { return }
+                guard self.isConnected || self.isStarting || self.isRetrying || self.lastError != nil
+                        || self.isWaitingForNonCellular else { return }
                 if UIApplication.shared.applicationState == .active {
                     self.reconnect(reason: "network interfaces changed")
                 } else {
@@ -174,6 +179,18 @@ final class TunnelManager: ObservableObject {
             SideHubNetLog.log("Tunnel already connected; not reconnecting")
             return
         }
+        // Automatic connects only (launch, returning to the app, network changes): on cellular alone
+        // iOS always refuses, so don't try. A JIT launch the user starts still tries and explains.
+        if !showErrorUI, targetIP == DeviceConnectionContext.defaultTargetIPAddress,
+           case let state = Self.pathState(pathMonitor.currentPath), state.cellular, !state.wifi {
+            if !isWaitingForNonCellular {
+                SideHubNetLog.log("Cellular is the only network; JIT connection waits for Wi-Fi or Airplane Mode")
+            }
+            isConnected = false
+            isWaitingForNonCellular = true
+            return
+        }
+        isWaitingForNonCellular = false
         SideHubNetLog.log("Starting tunnel to \(targetIP) (reconnect=\(reconnect))")
 
         lastError = nil
