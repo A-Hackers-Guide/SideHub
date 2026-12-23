@@ -42,18 +42,84 @@ enum SHWidgetScript {
         var inWidget: Bool
     }
 
-    /// Runs the script (call off the main thread; network requests block this thread).
+    /// Script runs happen on this queue, never on Swift's cooperative pool (fetches block the thread).
+    private static let queue = DispatchQueue(label: "SideHub.widgetScript", qos: .userInitiated, attributes: .concurrent)
+    private static let slots = DispatchSemaphore(value: 3)
+
+    /// Runs the script on the script queue and resumes when it's done. `makeContext` runs there too,
+    /// so callers can read snapshots from disk without blocking the main thread.
+    static func render(_ makeContext: @escaping () -> Context) async -> SHRendered {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                slots.wait()
+                defer { slots.signal() }
+                continuation.resume(returning: run(makeContext()))
+            }
+        }
+    }
+
+    // JavaScriptCore's watchdog is SPI-free C API but not in the Swift headers, so look it up.
+    private typealias ShouldTerminate = @convention(c) (JSContextRef?, UnsafeMutableRawPointer?) -> Bool
+    private typealias SetTimeLimit = @convention(c) (JSContextGroupRef?, Double, ShouldTerminate?, UnsafeMutableRawPointer?) -> Void
+    private static let setTimeLimit: SetTimeLimit? = {
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "JSContextGroupSetExecutionTimeLimit") else { return nil }
+        return unsafeBitCast(sym, to: SetTimeLimit.self)
+    }()
+    /// Ends scripts that spend more than `limit` seconds running JavaScript (wall clock, not counting
+    /// time blocked in fetches or timer waits). JSC checks in every `tick` seconds of CPU.
+    /// Called by JSC every `tick` of CPU. Returning false doesn't re-arm the limit, so it re-arms itself.
+    private static let watchdogCallback: ShouldTerminate = { ctx, info in
+        guard let info else { return true }
+        let watchdog = Unmanaged<Watchdog>.fromOpaque(info).takeUnretainedValue()
+        if watchdog.shouldTerminate() { return true }
+        SHWidgetScript.setTimeLimit?(JSContextGetGroup(ctx), watchdog.tick, SHWidgetScript.watchdogCallback, info)
+        return false
+    }
+    private final class Watchdog {
+        let limit: Double
+        let tick = 0.25
+        let started = Date()
+        var waited: TimeInterval = 0
+        var fired = false
+        init(limit: Double) { self.limit = limit }
+        func shouldTerminate() -> Bool {
+            if Date().timeIntervalSince(started) - waited > limit { fired = true }
+            return fired
+        }
+        func waiting<T>(_ body: () -> T) -> T {
+            let t = Date(); defer { waited += Date().timeIntervalSince(t) }
+            return body()
+        }
+    }
+
+    /// Runs the script (blocks the calling thread on network requests; prefer `render`).
     static func run(_ ctx: Context) -> SHRendered {
         let started = Date()
+        let scriptDeadline = started.addingTimeInterval(ctx.inWidget ? 20 : 30)
+        let cpuLimit: Double = ctx.inWidget ? 5 : 10
         guard let js = JSContext() else { return failure("JavaScript isn't available", ctx) }
+        let watchdog = Watchdog(limit: cpuLimit)
+        setTimeLimit?(JSContextGetGroup(js.jsGlobalContextRef), watchdog.tick, watchdogCallback,
+                      Unmanaged.passUnretained(watchdog).toOpaque())
+        let tooLong = "Script took too long (over \(Int(cpuLimit)) s of JavaScript). Look for an endless loop."
         var exceptions: [String] = []
-        js.exceptionHandler = { _, value in exceptions.append(value?.toString() ?? "error") }
+        let scriptURL = URL(string: "sidehub://widget.js")!
+        js.exceptionHandler = { _, value in
+            var message = value?.toString() ?? "error"
+            // Line numbers only for the user's script (its wrapper adds one line before it).
+            if let line = value?.objectForKeyedSubscript("line"), line.isNumber, line.toInt32() > 1,
+               value?.objectForKeyedSubscript("sourceURL")?.toString() == scriptURL.absoluteString {
+                message += " (line \(line.toInt32() - 1))"
+            }
+            exceptions.append(message)
+        }
 
         // Native helpers
         let nativeFetch: @convention(block) (String, String, String, JSValue) -> String = { url, method, headers, body in
-            Self.fetch(url: url, method: method, headersJSON: headers,
-                       body: body.isNull || body.isUndefined ? nil : body.toString(),
-                       deadline: started.addingTimeInterval(ctx.inWidget ? 20 : 30))
+            watchdog.waiting {
+                Self.fetch(url: url, method: method, headersJSON: headers,
+                           body: body.isNull || body.isUndefined ? nil : body.toString(), deadline: scriptDeadline)
+            }
         }
         js.setObject(nativeFetch, forKeyedSubscript: "__nativeFetch" as NSString)
         js.setObject(ctx.family.rawValue, forKeyedSubscript: "__family" as NSString)
@@ -63,39 +129,73 @@ enum SHWidgetScript {
         js.setObject(jsonString(hubForScript(ctx.hub)), forKeyedSubscript: "__hubJSON" as NSString)
         js.setObject(ctx.widget.name, forKeyedSubscript: "__widgetName" as NSString)
 
-        js.evaluateScript(prelude)
+        js.evaluateScript(prelude, withSourceURL: URL(string: "sidehub://prelude.js"))
         if let e = exceptions.first { return failure("Widget library failed: \(e)", ctx) }
 
-        let wrapped = "(async () => {\n\(ctx.widget.script)\n})().then(v => { __done = true; __value = v; }, e => { __done = true; __error = (e && e.message) ? (e.message + (e.line ? ` (line ${e.line - 1})` : '')) : String(e); });"
-        js.evaluateScript(wrapped)
+        func logs() -> [String] { (js.objectForKeyedSubscript("__logs")?.toArray() as? [String]) ?? [] }
+        func isDone() -> Bool { js.objectForKeyedSubscript("__done")?.toBool() == true }
 
-        let logs = (js.objectForKeyedSubscript("__logs")?.toArray() as? [String]) ?? []
-        if let e = exceptions.first { return failure(e, ctx, logs: logs) }
-        guard js.objectForKeyedSubscript("__done")?.toBool() == true else {
-            return failure("The script didn't finish. Use await for every fetch/Request, and don't wait on timers.", ctx, logs: logs)
+        let wrapped = "(async () => {\n\(ctx.widget.script)\n})().then(v => { __done = true; __value = v; }, e => { __done = true; __error = (e && e.message) ? (e.message + (e.line > 1 && e.sourceURL === '\(scriptURL.absoluteString)' ? ` (line ${e.line - 1})` : '')) : String(e); });"
+        js.evaluateScript(wrapped, withSourceURL: scriptURL)
+
+        // Timers: run queued setTimeout callbacks in due order (really waiting) until the script finishes.
+        var spins = 0
+        while !isDone(), exceptions.isEmpty, !watchdog.fired, spins < 10_000 {
+            guard let wait = js.evaluateScript("__nextTimer()")?.toDouble(), wait >= 0 else { break }
+            if wait / 1000 > scriptDeadline.timeIntervalSinceNow { break }
+            if wait > 0 { watchdog.waiting { Thread.sleep(forTimeInterval: wait / 1000) } }
+            js.evaluateScript("__runTimer()")
+            spins += 1
+        }
+
+        if watchdog.fired { return failure(tooLong, ctx, logs: logs()) }
+        if let e = exceptions.first { return failure(e, ctx, logs: logs()) }
+        guard isDone() else {
+            return failure("The script didn't finish. Use await for every fetch/Request, and keep timers short.", ctx, logs: logs())
         }
         if let err = js.objectForKeyedSubscript("__error"), !err.isUndefined, !err.isNull {
-            return failure(err.toString(), ctx, logs: logs)
+            return failure(err.toString(), ctx, logs: logs())
         }
-        guard let output = js.evaluateScript("__finish()")?.toString(),
-              let data = output.data(using: .utf8),
+        let output = js.evaluateScript("__finish()")?.toString()
+        if watchdog.fired { return failure(tooLong, ctx, logs: logs()) }
+        if let e = exceptions.first { return failure("Couldn't build the widget: \(e)", ctx, logs: logs()) }
+        let logLines = logs()
+        guard let output, let data = output.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return failure("The script returned something SideHub can't show.", ctx, logs: logs)
+            return failure("The script returned something SideHub can't show.", ctx, logs: logLines)
         }
 
         var rendered: SHRendered
-        if obj["kind"] as? String == "tree",
-           let treeData = try? JSONSerialization.data(withJSONObject: obj["widget"] ?? [:]),
-           var tree = try? JSONDecoder().decode(SHRendered.self, from: treeData) {
-            tree.logs = logs
-            rendered = tree
+        if obj["kind"] as? String == "tree" {
+            do {
+                let treeData = try JSONSerialization.data(withJSONObject: obj["widget"] ?? [:])
+                rendered = try JSONDecoder().decode(SHRendered.self, from: treeData)
+            } catch {
+                return failure("The widget couldn't be drawn: \(describe(error))", ctx, logs: logLines)
+            }
         } else {
             rendered = SHSimpleTemplate.build(obj["simple"] as? [String: Any] ?? [:], ctx: ctx)
-            rendered.logs = logs
         }
+        rendered.logs = logLines
+        if let m = rendered.refreshMinutes { rendered.refreshMinutes = m.isFinite ? max(15, m) : 15 }
         if rendered.url == nil { rendered.url = ctx.widget.launchURL }
-        loadImages(&rendered, deadline: started.addingTimeInterval(ctx.inWidget ? 25 : 35))
+        loadImages(&rendered, deadline: started.addingTimeInterval(ctx.inWidget ? 25 : 35),
+                   maxPixels: maxImagePixels(ctx.family))
         return rendered
+    }
+
+    private static func describe(_ error: Error) -> String {
+        func path(_ c: DecodingError.Context) -> String {
+            let p = c.codingPath.map { $0.intValue.map { "[\($0)]" } ?? ".\($0.stringValue)" }.joined()
+            return p.isEmpty ? "widget" : p
+        }
+        switch error as? DecodingError {
+        case .typeMismatch(let type, let c)?: return "\(path(c)) should be \(type)"
+        case .valueNotFound(let type, let c)?: return "\(path(c)) is missing (\(type))"
+        case .keyNotFound(let key, let c)?: return "\(path(c)).\(key.stringValue) is missing"
+        case .dataCorrupted(let c)?: return "\(path(c)): \(c.debugDescription)"
+        default: return error.localizedDescription
+        }
     }
 
     static func failure(_ message: String, _ ctx: Context, logs: [String] = []) -> SHRendered {
@@ -149,6 +249,11 @@ enum SHWidgetScript {
 
     // MARK: Network
 
+    /// Largest response body a script can fetch (the widget extension has ~30 MB in total).
+    static let maxFetchBytes = 2_000_000
+    /// Largest image file downloaded (it goes to disk, and only a thumbnail is decoded).
+    static let maxImageBytes: Int64 = 15_000_000
+
     private static func fetch(url: String, method: String, headersJSON: String, body: String?, deadline: Date) -> String {
         func reply(_ obj: [String: Any]) -> String { jsonString(obj) }
         guard let u = URL(string: url), ["http", "https"].contains(u.scheme?.lowercased() ?? "") else {
@@ -163,38 +268,46 @@ enum SHWidgetScript {
             for (k, v) in headers { request.setValue("\(v)", forHTTPHeaderField: k) }
         }
         if let body { request.httpBody = Data(body.utf8) }
-        let semaphore = DispatchSemaphore(value: 0)
-        var result: [String: Any] = ["error": "No response"]
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            if let error {
-                result = ["error": error.localizedDescription]
-            } else {
-                let http = response as? HTTPURLResponse
-                var headers: [String: String] = [:]
-                http?.allHeaderFields.forEach { headers["\($0.key)".lowercased()] = "\($0.value)" }
-                let limited = (data ?? Data()).prefix(2_000_000)
-                result = ["status": http?.statusCode ?? 0, "headers": headers,
-                          "body": String(data: limited, encoding: .utf8) ?? String(decoding: limited, as: UTF8.self)]
-            }
-            semaphore.signal()
-        }.resume()
-        _ = semaphore.wait(timeout: .now() + min(16, remaining))
-        return reply(result)
+        let result = SHCappedLoader(cap: maxFetchBytes).load(request, wait: min(16, remaining))
+        if let error = result.error { return reply(["error": error]) }
+        let http = result.response as? HTTPURLResponse
+        var headers: [String: String] = [:]
+        http?.allHeaderFields.forEach { headers["\($0.key)".lowercased()] = "\($0.value)" }
+        return reply(["status": http?.statusCode ?? 0, "headers": headers,
+                      "body": String(data: result.data, encoding: .utf8) ?? String(decoding: result.data, as: UTF8.self)])
+    }
+
+    static func maxImagePixels(_ family: SHWidgetFamily) -> Int {
+        switch family {
+        case .accessoryCircular, .accessoryRectangular, .accessoryInline: return 160
+        case .small: return 340
+        case .medium, .large: return 500
+        }
     }
 
     /// Downloads every image the tree points at, shrunk to widget size (widgets get ~30 MB of memory).
-    private static func loadImages(_ rendered: inout SHRendered, deadline: Date) {
+    private static func loadImages(_ rendered: inout SHRendered, deadline: Date, maxPixels: Int) {
         var budget = 8
         func load(_ urlString: String) -> Data? {
-            guard budget > 0, deadline.timeIntervalSinceNow > 1, let url = URL(string: urlString) else { return nil }
+            let remaining = deadline.timeIntervalSinceNow
+            guard budget > 0, remaining > 1, let url = URL(string: urlString) else { return nil }
             budget -= 1
-            let semaphore = DispatchSemaphore(value: 0)
+            let wait = min(11, remaining)
+            let lock = NSLock()
             var out: Data?
-            URLSession.shared.dataTask(with: URLRequest(url: url, timeoutInterval: 10)) { data, _, _ in
-                out = data.flatMap { downscale($0, maxPixels: 500) }
+            let semaphore = DispatchSemaphore(value: 0)
+            let task = URLSession.shared.downloadTask(with: URLRequest(url: url, timeoutInterval: wait)) { file, response, _ in
+                // Decoded straight from the downloaded file at thumbnail size; the full image never sits in memory.
+                let size = (try? file?.resourceValues(forKeys: [.fileSizeKey]))??.fileSize ?? 0
+                if let file, (response?.expectedContentLength ?? 0) <= maxImageBytes, Int64(size) <= maxImageBytes {
+                    let small = thumbnail(CGImageSourceCreateWithURL(file as CFURL, nil), maxPixels: maxPixels)
+                    lock.lock(); out = small; lock.unlock()
+                }
                 semaphore.signal()
-            }.resume()
-            _ = semaphore.wait(timeout: .now() + 11)
+            }
+            task.resume()
+            if semaphore.wait(timeout: .now() + wait) == .timedOut { task.cancel() }
+            lock.lock(); defer { lock.unlock() }
             return out
         }
         func walk(_ node: inout SHNode) {
@@ -215,16 +328,28 @@ enum SHWidgetScript {
     }
 
     static func downscale(_ data: Data, maxPixels: Int) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        thumbnail(CGImageSourceCreateWithData(data as CFData, nil), maxPixels: maxPixels)
+    }
+
+    /// A thumbnail at most `maxPixels` on its long side: JPEG (0.8), or PNG when it has transparency.
+    static func thumbnail(_ source: CGImageSource?, maxPixels: Int) -> Data? {
+        guard let source else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixels,
         ]
         guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let hasAlpha: Bool
+        switch image.alphaInfo {
+        case .none, .noneSkipFirst, .noneSkipLast: hasAlpha = false
+        default: hasAlpha = true
+        }
+        let type = hasAlpha ? UTType.png : UTType.jpeg
         let out = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(dest, image, nil)
+        guard let dest = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, hasAlpha ? nil : [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
         return CGImageDestinationFinalize(dest) ? out as Data : nil
     }
 
@@ -233,16 +358,45 @@ enum SHWidgetScript {
     static let prelude = #"""
     var __logs = [], __done = false, __value, __error, __widgetResult;
     var console = {
-      log: (...a) => __logs.push(a.map(x => typeof x === 'object' ? JSON.stringify(x) : String(x)).join(' ')),
+      log: (...a) => {
+        if (__logs.length > 200) return;
+        if (__logs.length === 200) { __logs.push('… more output was cut off'); return; }
+        __logs.push(a.map(x => typeof x === 'object' ? JSON.stringify(x) : String(x)).join(' ').slice(0, 2000));
+      },
       warn: (...a) => console.log('⚠️', ...a), error: (...a) => console.log('❌', ...a)
     };
     function log(...a) { console.log(...a); }
-    // No real timers in widgets: callbacks run right away (delays are ignored).
-    function setTimeout(fn, ms, ...a) { Promise.resolve().then(() => fn(...a)); return 0; }
-    function clearTimeout() {}
+    // Timers: SideHub runs queued callbacks in due order after the script's synchronous work.
+    var __timers = [], __timerSeq = 0;
+    function setTimeout(fn, ms, ...a) {
+      const id = ++__timerSeq;
+      __timers.push({ id: id, due: Date.now() + Math.max(0, Number(ms) || 0), fn: fn, a: a });
+      return id;
+    }
+    function clearTimeout(id) { __timers = __timers.filter(t => t.id !== id); }
+    function __earliestTimer() {
+      let i = -1;
+      for (let j = 0; j < __timers.length; j++) if (i < 0 || __timers[j].due < __timers[i].due) i = j;
+      return i;
+    }
+    function __nextTimer() { const i = __earliestTimer(); return i < 0 ? -1 : Math.max(0, __timers[i].due - Date.now()); }
+    function __runTimer() {
+      const i = __earliestTimer(); if (i < 0) return;
+      const t = __timers.splice(i, 1)[0];
+      if (typeof t.fn === 'function') t.fn(...t.a);
+    }
 
     class Color {
-      constructor(hex, alpha) { this.hex = String(hex || '#000000'); this.alpha = alpha == null ? 1 : alpha; }
+      // "#RGB", "RRGGBB", "#RRGGBBAA"… with or without "#"; alpha (0–1) multiplies any alpha in the hex.
+      constructor(hex, alpha) {
+        let h = String(hex == null ? '000000' : hex).trim(), a = 1;
+        if (h[0] === '#') h = h.slice(1);
+        if (/^[0-9a-f]{3,4}$/i.test(h)) h = h.split('').map(c => c + c).join('');
+        if (/^[0-9a-f]{8}$/i.test(h)) { a = parseInt(h.slice(6), 16) / 255; h = h.slice(0, 6); }
+        this.hex = /^[0-9a-f]{6}$/i.test(h) ? '#' + h.toUpperCase() : String(hex);
+        const n = alpha == null ? 1 : Number(alpha);
+        this.alpha = Math.max(0, Math.min(1, (isNaN(n) ? 1 : n) * a));
+      }
       static white() { return new Color('#FFFFFF'); } static black() { return new Color('#000000'); }
       static red() { return new Color('#FF3B30'); } static orange() { return new Color('#FF9500'); }
       static yellow() { return new Color('#FFCC00'); } static green() { return new Color('#34C759'); }
@@ -251,6 +405,7 @@ enum SHWidgetScript {
       static clear() { return new Color('#000000', 0); }
       static dynamic(light, dark) { return dark || light; }
     }
+    function __lines(n) { return n ? Math.max(1, Math.round(Number(n))) || undefined : undefined; }
     function __hex(c) {
       if (c == null) return undefined;
       if (c instanceof Color) {
@@ -315,8 +470,8 @@ enum SHWidgetScript {
       leftAlignText() { this.__align = 'leading'; } centerAlignText() { this.__align = 'center'; }
       rightAlignText() { this.__align = 'trailing'; }
       __node() {
-        return { type: 'text', text: this.text, font: __font(this.font), color: __hex(this.textColor),
-                 opacity: this.textOpacity, lineLimit: this.lineLimit || undefined,
+        return { type: 'text', text: String(this.text == null ? '' : this.text), font: __font(this.font),
+                 color: __hex(this.textColor), opacity: this.textOpacity, lineLimit: __lines(this.lineLimit),
                  minScale: this.minimumScaleFactor, align: this.__align, url: this.url };
       }
     }
@@ -329,7 +484,7 @@ enum SHWidgetScript {
       rightAlignText() { this.__align = 'trailing'; }
       __node() {
         return { type: 'date', date: this.date.getTime() / 1000, dateStyle: this.__style, font: __font(this.font),
-                 color: __hex(this.textColor), opacity: this.textOpacity, lineLimit: this.lineLimit || undefined,
+                 color: __hex(this.textColor), opacity: this.textOpacity, lineLimit: __lines(this.lineLimit),
                  minScale: this.minimumScaleFactor, align: this.__align, url: this.url };
       }
     }
@@ -359,7 +514,11 @@ enum SHWidgetScript {
       topAlignContent() { this.__align = this.__layout === 'hstack' ? 'top' : 'leading'; }
       centerAlignContent() { this.__align = 'center'; }
       bottomAlignContent() { this.__align = this.__layout === 'hstack' ? 'bottom' : 'trailing'; }
-      setPadding(t, l, b, r) { this.__padding = [t, l, b, r]; }
+      // One value pads every side; otherwise top, leading, bottom, trailing (missing ones use the first).
+      setPadding(t, l, b, r) {
+        const first = Number(t) || 0, v = x => x == null ? first : (Number(x) || 0);
+        this.__padding = [first, v(l), v(b), v(r)];
+      }
       useDefaultPadding() { this.__padding = undefined; }
       __add(x) { this.__items.push(x); return x; }
       addText(t) { return this.__add(new WidgetText(t)); }
@@ -380,8 +539,9 @@ enum SHWidgetScript {
     }
     class ListWidget extends WidgetStack {
       constructor() { super(); }
-      presentSmall() { return Promise.resolve(); } presentMedium() { return Promise.resolve(); }
-      presentLarge() { return Promise.resolve(); }
+      presentSmall() { __widgetResult = this; return Promise.resolve(); }
+      presentMedium() { __widgetResult = this; return Promise.resolve(); }
+      presentLarge() { __widgetResult = this; return Promise.resolve(); }
     }
 
     var Script = { setWidget(w) { __widgetResult = w; }, complete() {}, name() { return __widgetName; } };
@@ -413,7 +573,7 @@ enum SHWidgetScript {
         const root = w.__node();
         const out = { root: root, background: root.background, url: w.url, logs: [] };
         root.background = undefined; root.url = undefined;
-        if (w.refreshAfterDate instanceof Date) out.refreshMinutes = Math.max(5, (w.refreshAfterDate - Date.now()) / 60000);
+        if (w.refreshAfterDate instanceof Date) out.refreshMinutes = Math.max(15, (w.refreshAfterDate - Date.now()) / 60000);
         if (typeof w.refreshMinutes === 'number') out.refreshMinutes = w.refreshMinutes;
         if (!root.padding) root.padding = undefined;
         return JSON.stringify({ kind: 'tree', widget: out });
@@ -421,9 +581,74 @@ enum SHWidgetScript {
       let simple = w;
       if (simple == null) simple = { title: SideHub.app.name, subtitle: 'Return a widget or an object' };
       if (typeof simple !== 'object') simple = { title: String(simple) };
+      else {
+        // Color / LinearGradient objects become hex strings.
+        const conv = v => v instanceof Color ? __hex(v) : v instanceof LinearGradient ? v.colors.map(__hex)
+                        : Array.isArray(v) ? v.map(conv) : v;
+        simple = Object.assign({}, simple, { color: conv(simple.color), background: conv(simple.background) });
+      }
       return JSON.stringify({ kind: 'simple', simple: simple });
     }
     """#
+}
+
+// MARK: - Capped network loader
+
+/// One request that gives up (instead of buffering) once the body passes `cap` bytes,
+/// and is cancelled if it outlives its wait. Results are guarded by a lock.
+private final class SHCappedLoader: NSObject, URLSessionDataDelegate {
+    private let cap: Int
+    private let lock = NSLock()
+    private let done = DispatchSemaphore(value: 0)
+    private var data = Data()
+    private var response: URLResponse?
+    private var error: String?
+
+    init(cap: Int) { self.cap = cap }
+
+    private var tooLarge: String { "Response is too large (over \(cap / 1_000_000) MB)" }
+
+    func load(_ request: URLRequest, wait: TimeInterval) -> (data: Data, response: URLResponse?, error: String?) {
+        let session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+        let task = session.dataTask(with: request)
+        task.resume()
+        if done.wait(timeout: .now() + wait) == .timedOut {
+            fail("The request timed out")
+            task.cancel()
+        }
+        session.invalidateAndCancel()
+        lock.lock(); defer { lock.unlock() }
+        return (data, response, error)
+    }
+
+    private func fail(_ message: String) {
+        lock.lock(); if error == nil { error = message }; lock.unlock()
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        lock.lock(); self.response = response; lock.unlock()
+        if response.expectedContentLength > Int64(cap) {
+            fail(tooLarge)
+            completionHandler(.cancel)
+        } else {
+            completionHandler(.allow)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        self.data.append(data)
+        let over = self.data.count > cap
+        if over { self.data = Data(); if error == nil { error = tooLarge } }
+        lock.unlock()
+        if over { dataTask.cancel() }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { fail(error.localizedDescription) }
+        done.signal()
+    }
 }
 
 // MARK: - Simple template
@@ -438,7 +663,7 @@ enum SHSimpleTemplate {
         let accent = s["color"] as? String ?? "#FFFFFF"
         let symbolName = s["symbol"] as? String
         let showAppIcon = (s["icon"] as? String) == "app" || (symbolName == nil && s["icon"] == nil)
-        let progress = (s["progress"] as? NSNumber)?.doubleValue
+        let progress = (s["progress"] as? NSNumber).map { $0.doubleValue.isFinite ? max(0, min(1, $0.doubleValue)) : 0 }
 
         var background: SHFill?
         if let colors = s["background"] as? [String] { background = SHFill(gradient: colors, angle: 135) }
@@ -464,7 +689,7 @@ enum SHSimpleTemplate {
         }
         func bar() -> SHNode? {
             guard let progress else { return nil }
-            var n = SHNode(type: "progress"); n.value = max(0, min(1, progress)); n.color = accent
+            var n = SHNode(type: "progress"); n.value = progress; n.color = accent
             return n
         }
         var spacer = SHNode(type: "spacer")
@@ -487,7 +712,7 @@ enum SHSimpleTemplate {
             root.children = [text(title, 15, "bold", lines: 1), subtitle.map { text($0, 13, lines: 2) }, bar()].compactMap { $0 }
         case .medium:
             var info = SHNode(type: "vstack"); info.align = "leading"; info.spacing = 3
-            info.children = [text(title, 20, "bold", lines: 2), subtitle.map { text($0, 14, opacityColor(accent)) },
+            info.children = [text(title, 20, "bold", lines: 2), subtitle.map { text($0, 14, color: opacityColor(accent)) },
                              footer.map { text($0, 12, "medium", color: opacityColor(accent, 0.7)) }].compactMap { $0 }
             var row = SHNode(type: "hstack"); row.spacing = 14; row.align = "center"
             row.children = [icon(64), info, spacer, value.map { text($0, 34, "heavy", design: "rounded") }].compactMap { $0 }

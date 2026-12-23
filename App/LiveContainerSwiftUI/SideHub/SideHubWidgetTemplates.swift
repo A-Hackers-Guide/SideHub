@@ -146,7 +146,7 @@ enum SideHubWidgetTemplates {
           value: days === null ? "?" : String(Math.floor(days)),
           symbol: "signature",
           icon: "symbol",
-          progress: days === null ? 0 : days / 7,
+          progress: days === null ? 0 : Math.min(1, days / 7),
           color: days !== null && days < 2 ? "#FFD60A" : "#FFFFFF",
           background: days !== null && days < 2 ? ["#8E2DE2", "#FF512F"] : ["#11998E", "#38EF7D"],
         }
@@ -165,8 +165,11 @@ enum SideHubWidgetTemplates {
           `&temperature_unit=fahrenheit&timezone=auto`).loadJSON()
 
         const code = data.current.weather_code
+        // WMO codes: 0 clear, 1–3 cloudy, 45–48 fog, 51–67 rain, 71–77 snow,
+        //            80–82 rain showers, 85–86 snow showers, 95–99 thunderstorms
         const symbol = code === 0 ? "sun.max.fill" : code < 4 ? "cloud.sun.fill" : code < 50 ? "cloud.fog.fill"
-                     : code < 70 ? "cloud.rain.fill" : code < 80 ? "cloud.snow.fill" : "cloud.bolt.rain.fill"
+                     : code < 70 ? "cloud.rain.fill" : code < 80 ? "cloud.snow.fill" : code <= 82 ? "cloud.heavyrain.fill"
+                     : code <= 86 ? "cloud.snow.fill" : "cloud.bolt.rain.fill"
         return {
           title: place,
           value: Math.round(data.current.temperature_2m) + "°",

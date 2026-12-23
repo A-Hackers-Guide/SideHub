@@ -105,8 +105,8 @@ struct SideHubAppGrid: View {
     var body: some View {
         LazyVGrid(columns: columns, spacing: 22) {
             ForEach(apps, id: \.self) { app in
-                SideHubAppTile(model: app)
-                    .onTapGesture { Task { await onLaunch(app) } }
+                Button { Task { await onLaunch(app) } } label: { SideHubAppTile(model: app) }
+                    .buttonStyle(SideHubTileButtonStyle())
                     .contextMenu { menu(for: app) }
             }
         }
@@ -178,10 +178,7 @@ private struct SideHubAppTile: View {
     var body: some View {
         VStack(spacing: 6) {
             ZStack(alignment: .topTrailing) {
-                Image(uiImage: model.appInfo.iconIsDarkIcon(scheme == .dark))
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: 64, height: 64)
+                SideHubAppIcon(model: model, size: 64)
                     .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(.black.opacity(0.08)))
                     .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
@@ -205,7 +202,65 @@ private struct SideHubAppTile: View {
                 .frame(maxWidth: 84)
         }
         .contentShape(Rectangle())
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.appInfo.displayName() ?? "App")
+        .accessibilityHint(model.uiIsJITNeeded ? "Opens with JIT. Touch and hold for options." : "Touch and hold for options.")
+    }
+}
+
+/// Shrinks a tile slightly while pressed, like the Home Screen.
+struct SideHubTileButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .animation(.spring(response: 0.25, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
+/// An app's icon, or a coloured tile with its first letter when the app ships without one.
+struct SideHubAppIcon: View {
+    @ObservedObject var model: LCAppModel
+    var size: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            if Self.hasIcon(model.appInfo.bundlePath()) {
+                Image(uiImage: model.appInfo.iconIsDarkIcon(scheme == .dark))
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                let name = model.appInfo.displayName() ?? "?"
+                ZStack {
+                    LinearGradient(colors: [Self.color(for: name), Self.color(for: name).opacity(0.7)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Text(String(name.prefix(1)).uppercased())
+                        .font(.system(size: size * 0.45, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+    }
+
+    private static var iconCache: [String: Bool] = [:]
+
+    static func hasIcon(_ bundlePath: String?) -> Bool {
+        guard let bundlePath else { return false }
+        if let known = iconCache[bundlePath] { return known }
+        let info = NSDictionary(contentsOfFile: (bundlePath as NSString).appendingPathComponent("Info.plist")) as? [String: Any] ?? [:]
+        var has = info["CFBundleIcons"] != nil || info["CFBundleIconFiles"] != nil || info["CFBundleIconFile"] != nil
+            || info["CFBundleIcons~ipad"] != nil
+        if !has, let files = try? FileManager.default.contentsOfDirectory(atPath: bundlePath) {
+            has = files.contains { $0.hasPrefix("AppIcon") && $0.hasSuffix(".png") } || files.contains("Assets.car")
+        }
+        iconCache[bundlePath] = has
+        return has
+    }
+
+    static func color(for name: String) -> Color {
+        let palette: [Color] = [.blue, .purple, .pink, .orange, .teal, .indigo, .green, .red]
+        let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+        return palette[abs(sum) % palette.count]
     }
 }

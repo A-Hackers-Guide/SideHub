@@ -19,6 +19,25 @@ struct SHWidgetDefinition: Codable, Identifiable, Hashable {
     var launchURL: String?
     var useJIT = true
     var updatedAt = Date()
+
+    init(id: UUID = UUID(), name: String, script: String, appName: String? = nil, appBundlePath: String? = nil,
+         launchURL: String? = nil, useJIT: Bool = true, updatedAt: Date = Date()) {
+        self.id = id; self.name = name; self.script = script; self.appName = appName
+        self.appBundlePath = appBundlePath; self.launchURL = launchURL; self.useJIT = useJIT; self.updatedAt = updatedAt
+    }
+
+    /// Tolerant: a missing or mistyped field gets a default instead of failing the whole file.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decodeIfPresent(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? "Widget"
+        script = (try? c.decodeIfPresent(String.self, forKey: .script)) ?? ""
+        appName = try? c.decodeIfPresent(String.self, forKey: .appName)
+        appBundlePath = try? c.decodeIfPresent(String.self, forKey: .appBundlePath)
+        launchURL = try? c.decodeIfPresent(String.self, forKey: .launchURL)
+        useJIT = (try? c.decodeIfPresent(Bool.self, forKey: .useJIT)) ?? true
+        updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? Date()
+    }
 }
 
 /// What the widget extension knows about each app in SideHub.
@@ -94,6 +113,45 @@ struct SHRendered: Codable, Hashable {
     var refreshMinutes: Double?
     var logs: [String] = []
     var error: String?
+
+    /// True if the tree shows "now" as a clock/date (needs a timeline entry per minute to stay live).
+    func showsLiveDate(around now: Date) -> Bool {
+        func walk(_ n: SHNode) -> Bool {
+            if n.type == "date", let d = n.date, ["time", "date", nil].contains(n.dateStyle),
+               abs(d - now.timeIntervalSince1970) < 120 { return true }
+            return (n.children ?? []).contains(where: walk)
+        }
+        return walk(root)
+    }
+
+    /// Copy whose "now" date nodes (within 2 minutes of `from`) show `to` instead.
+    func shiftingNowDates(from: Date, to: Date) -> SHRendered {
+        func walk(_ n: inout SHNode) {
+            if n.type == "date", let d = n.date, ["time", "date", nil].contains(n.dateStyle),
+               abs(d - from.timeIntervalSince1970) < 120 { n.date = to.timeIntervalSince1970 }
+            if var kids = n.children { for i in kids.indices { walk(&kids[i]) }; n.children = kids }
+        }
+        var copy = self
+        walk(&copy.root)
+        return copy
+    }
+}
+
+/// Decodes an array, skipping elements that fail instead of failing the whole array.
+private struct SHLossy<T: Decodable>: Decodable {
+    var items: [T] = []
+    var dropped = 0
+    init(from decoder: Decoder) throws {
+        var c = try decoder.unkeyedContainer()
+        while !c.isAtEnd {
+            // Box always decodes, so the container always moves on to the next element.
+            if let v = try c.decode(Box.self).value { items.append(v) } else { dropped += 1 }
+        }
+    }
+    private struct Box: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
 }
 
 // MARK: - Storage
@@ -103,24 +161,49 @@ enum SHWidgetStore {
 
     /// The App Group shared by SideHub and its widget. Both Info.plists list the candidates
     /// (SHAppGroups); the one already holding widget data wins, so both sides agree.
-    static var groupURL: URL? {
+    /// Decided once per process (no repeated disk checks, and the choice can't flip mid-run).
+    static let groupURL: URL? = {
         let groups = (Bundle.main.object(forInfoDictionaryKey: "SHAppGroups") as? [String]) ?? []
         let urls = groups.compactMap { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0) }
         return urls.first { FileManager.default.fileExists(atPath: $0.appendingPathComponent(folderName).path) } ?? urls.first
-    }
+    }()
 
-    static var folder: URL? {
+    static let folder: URL? = {
         guard let base = groupURL else { return nil }
         let url = base.appendingPathComponent(folderName, isDirectory: true)
         try? FileManager.default.createDirectory(at: url.appendingPathComponent("icons"), withIntermediateDirectories: true)
         return url
-    }
+    }()
 
     private static func read<T: Decodable>(_ name: String, as type: T.Type) -> T? {
         guard let url = folder?.appendingPathComponent(name), let data = try? Data(contentsOf: url) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         return try? decoder.decode(T.self, from: data)
+    }
+
+    /// Widgets plus whether widgets.json exists but couldn't be read fully (so it must not be overwritten blindly).
+    static func loadWidgetsChecked() -> (widgets: [SHWidgetDefinition], damaged: Bool) {
+        guard let url = folder?.appendingPathComponent("widgets.json"), let data = try? Data(contentsOf: url) else {
+            return ([], false)
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        guard let lossy = try? decoder.decode(SHLossy<SHWidgetDefinition>.self, from: data) else { return ([], true) }
+        return (lossy.items, lossy.dropped > 0)
+    }
+
+    /// Copies widgets.json aside as widgets.bad-<date>.json. Returns false if that failed.
+    @discardableResult
+    static func backUpWidgetsFile() -> Bool {
+        guard let folder else { return false }
+        let src = folder.appendingPathComponent("widgets.json")
+        guard FileManager.default.fileExists(atPath: src.path) else { return true }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyyMMdd-HHmmss"
+        let dst = folder.appendingPathComponent("widgets.bad-\(f.string(from: Date())).json")
+        do { try FileManager.default.copyItem(at: src, to: dst); return true } catch { return false }
     }
 
     private static func write<T: Encodable>(_ value: T, _ name: String) {
@@ -130,7 +213,8 @@ enum SHWidgetStore {
         if let data = try? encoder.encode(value) { try? data.write(to: url, options: .atomic) }
     }
 
-    static func loadWidgets() -> [SHWidgetDefinition] { read("widgets.json", as: [SHWidgetDefinition].self) ?? [] }
+    static func loadWidgets() -> [SHWidgetDefinition] { loadWidgetsChecked().widgets }
+    /// Only SideHubWidgetLibrary (on its serial queue) should call this, so writes never race.
     static func saveWidgets(_ widgets: [SHWidgetDefinition]) { write(widgets, "widgets.json") }
     static func loadApps() -> [SHAppSnapshot] { read("apps.json", as: [SHAppSnapshot].self) ?? [] }
     static func saveApps(_ apps: [SHAppSnapshot]) { write(apps, "apps.json") }

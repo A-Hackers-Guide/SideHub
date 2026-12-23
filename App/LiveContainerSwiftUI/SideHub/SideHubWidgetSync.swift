@@ -83,35 +83,61 @@ enum SideHubWidgetSync {
                                  playSeconds: SideHubPlayStats.seconds(for: app), jit: app.uiIsJITNeeded,
                                  launchURL: launchURL(for: app, jit: app.uiIsJITNeeded ? true : nil))
         }
-        let icons: [(String, UIImage)] = apps.compactMap { app in
+        let iconSources: [(String, LCAppInfo)] = apps.compactMap { app in
             guard let path = app.appInfo.relativeBundlePath else { return nil }
-            guard let icon = app.appInfo.iconIsDarkIcon(false) else { return nil }
-            return (path, icon)
+            return (path, app.appInfo)
         }
         let status = SideHubStatus.shared
         let hub = SHHubSnapshot(signedUntil: status.expiry, jitReady: status.jit.isReady, appCount: apps.count, updated: Date())
 
-        // Keep widgets' links current if an app moved or its JIT setting changed.
-        var widgets = SHWidgetStore.loadWidgets()
-        var changed = false
-        for i in widgets.indices {
-            guard let path = widgets[i].appBundlePath, let app = apps.first(where: { $0.appInfo.relativeBundlePath == path }) else { continue }
-            let url = launchURL(for: app, jit: widgets[i].useJIT)
-            if widgets[i].launchURL != url { widgets[i].launchURL = url; changed = true }
+        // Keep widgets' links current if an app moved or its JIT setting changed. The library owns
+        // widgets.json, so this goes through it (one writer, no lost updates).
+        SideHubWidgetLibrary.shared.updateLaunchURLs { widget in
+            guard let path = widget.appBundlePath,
+                  let app = apps.first(where: { $0.appInfo.relativeBundlePath == path }) else { return nil }
+            return launchURL(for: app, jit: widget.useJIT)
         }
 
         Task.detached(priority: .utility) {
             SHWidgetStore.saveApps(snapshots)
             SHWidgetStore.saveHub(hub)
-            if changed { SHWidgetStore.saveWidgets(widgets) }
-            for (path, image) in icons {
+            // Only missing or week-old icons are redrawn; disk checks and drawing happen off the main actor.
+            var wroteIcon = false
+            for (path, info) in iconSources {
                 guard let url = SHWidgetStore.iconURL(forBundlePath: path),
                       !FileManager.default.fileExists(atPath: url.path) || isStale(url) else { continue }
+                // LCAppInfo caches icons in unsynchronized ivars, so fetch on the main actor (only when needed).
+                let (image, name, hasIcon) = await MainActor.run { () -> (UIImage?, String, Bool) in
+                    let has = SideHubAppIcon.hasIcon(info.bundlePath())
+                    return (has ? info.iconIsDarkIcon(false) : nil, info.displayName() ?? "?", has)
+                }
                 let size = CGSize(width: 120, height: 120)
-                let small = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+                let small: UIImage
+                if hasIcon, let image {
+                    small = UIGraphicsImageRenderer(size: size).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+                } else {
+                    small = letterIcon(name, size: size)
+                }
                 try? small.pngData()?.write(to: url, options: .atomic)
+                wroteIcon = true
             }
+            if wroteIcon { await MainActor.run { SHIconCache.removeAll() } }
             if reload { WidgetCenter.shared.reloadAllTimelines() }
+        }
+    }
+
+    /// Matches SideHubAppIcon's fallback: a coloured tile with the app's first letter.
+    nonisolated static func letterIcon(_ name: String, size: CGSize) -> UIImage {
+        let palette: [UIColor] = [.systemBlue, .systemPurple, .systemPink, .systemOrange, .systemTeal, .systemIndigo, .systemGreen, .systemRed]
+        let sum = name.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+        let color = palette[abs(sum) % palette.count]
+        return UIGraphicsImageRenderer(size: size).image { ctx in
+            color.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            let letter = String(name.prefix(1)).uppercased() as NSString
+            let font = UIFont.systemFont(ofSize: size.height * 0.45, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white]
+            let t = letter.size(withAttributes: attrs)
+            letter.draw(at: CGPoint(x: (size.width - t.width) / 2, y: (size.height - t.height) / 2), withAttributes: attrs)
         }
     }
 

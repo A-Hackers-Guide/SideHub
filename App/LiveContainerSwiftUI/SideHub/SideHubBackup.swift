@@ -45,6 +45,7 @@ enum SideHubBackup {
         let stamp = Date().formatted(.iso8601.year().month().day())
         let safeName = target.name.replacingOccurrences(of: "/", with: "-")
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(safeName) saves \(stamp).zip")
+        removeTmpLink(in: container)
         try zip(directory: container, to: dest)
         return dest
     }
@@ -53,6 +54,7 @@ enum SideHubBackup {
     static func makeFullBackup() throws -> URL {
         let stamp = Date().formatted(.iso8601.year().month().day())
         let dest = FileManager.default.temporaryDirectory.appendingPathComponent("SideHub backup \(stamp).zip")
+        removeTmpLink(in: LCPath.docPath)
         try zip(directory: LCPath.docPath, to: dest)
         return dest
     }
@@ -64,6 +66,7 @@ enum SideHubBackup {
 
         let fm = FileManager.default
         let work = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: fm.temporaryDirectory, withIntermediateDirectories: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
         let localZip = work.appendingPathComponent("backup.zip")
@@ -118,8 +121,25 @@ enum SideHubBackup {
         return LCSharedUtils.getContainerUsingLCScheme(withFolderName: folder) != nil
     }
 
+    /// Each container has a `tmp` symlink into SideHub's own temp folder, made fresh every time the app
+    /// starts. After SideHub is reinstalled or updated it points nowhere, and zipping a dangling link fails.
+    /// It never holds saves, so drop it (and any other dangling links) before zipping.
+    static func removeTmpLink(in container: URL) {
+        let fm = FileManager.default
+        let link = container.appendingPathComponent("tmp")
+        if (try? fm.destinationOfSymbolicLink(atPath: link.path)) != nil { try? fm.removeItem(at: link) }
+        guard let walker = fm.enumerator(at: container, includingPropertiesForKeys: [.isSymbolicLinkKey]) else { return }
+        for case let url as URL in walker {
+            guard (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true,
+                  !fm.fileExists(atPath: url.resolvingSymlinksInPath().path) else { continue }
+            try? fm.removeItem(at: url)
+        }
+    }
+
     private static func zip(directory: URL, to dest: URL) throws {
         let fm = FileManager.default
+        // Running apps can clear SideHub's tmp folder, so make sure it is there before writing into it.
+        try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? fm.removeItem(at: dest)
         var coordError: NSError?
         var copyError: Error?

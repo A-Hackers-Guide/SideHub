@@ -24,7 +24,6 @@ final class DeviceInfoManager: ObservableObject {
     private var initialized = false
     private let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     
-    private var lockdownHandle: LockdownClientSendable? = nil
 
     func initAndLoad() {
         guard !initialized else { loadInfo(); return }
@@ -39,19 +38,9 @@ final class DeviceInfoManager: ObservableObject {
                 }
                 return
             }
-            do {
-                let lockdownHandle = LockdownClientSendable(raw: try JITEnableContext.shared.ideviceInfoInit())
-
-                await MainActor.run {
-                    self.lockdownHandle = lockdownHandle
-                    self.initialized = true
-                    self.loadInfo()
-                }
-            } catch {
-                await MainActor.run {
-                    self.error = ("Initialization Failed", error.localizedDescription)
-                    self.busy = false
-                }
+            await MainActor.run {
+                self.initialized = true
+                self.loadInfo()
             }
 
         }
@@ -60,10 +49,10 @@ final class DeviceInfoManager: ObservableObject {
     private func loadInfo() {
         busy = true
         Task.detached {
-            let lockdownHandle = await MainActor.run { self.lockdownHandle }
             var cXml: UnsafeMutablePointer<CChar>?
             do {
-                cXml = try JITEnableContext.shared.ideviceInfoGetXML(withLockdownClient: lockdownHandle?.raw)
+                // A fresh lockdown client per load, scoped to the tunnel (never kept across invalidation).
+                cXml = try JITEnableContext.shared.ideviceInfoXML()
             } catch {
                 await MainActor.run {
                     self.error = ("Fetch Error", "Failed to fetch device info \(error)")
@@ -71,7 +60,10 @@ final class DeviceInfoManager: ObservableObject {
                 }
                 return
             }
-            guard let cXml else { return }
+            guard let cXml else {
+                await MainActor.run { self.busy = false }
+                return
+            }
             
             defer { plist_mem_free(cXml) }
             guard let xml = String(validatingUTF8: cXml) else {
@@ -102,11 +94,6 @@ final class DeviceInfoManager: ObservableObject {
     }
 
     func cleanup() {
-        if let lockdownHandle {
-            lockdownd_client_free(lockdownHandle.raw)
-            self.lockdownHandle = nil
-        }
-
         initialized = false
     }
 

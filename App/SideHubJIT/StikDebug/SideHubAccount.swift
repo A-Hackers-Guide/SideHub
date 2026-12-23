@@ -433,6 +433,7 @@ public final class SideHubAccount: ObservableObject {
             // Let the main-actor state update land before ensureConnection reads it.
             await Task.yield()
             guard await ensureConnection() else { throw error }
+            try Task.checkCancellation()
             return try await operation()
         }
     }

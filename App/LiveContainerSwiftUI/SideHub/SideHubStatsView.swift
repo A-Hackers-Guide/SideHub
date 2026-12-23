@@ -43,9 +43,7 @@ struct SideHubStatsView: View {
                     }
                     ForEach(data.filter { $0.seconds >= 60 }, id: \.app) { row in
                         HStack(spacing: 12) {
-                            Image(uiImage: row.app.appInfo.iconIsDarkIcon(colorScheme == .dark))
-                                .resizable()
-                                .frame(width: 36, height: 36)
+                            SideHubAppIcon(model: row.app, size: 36)
                                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {

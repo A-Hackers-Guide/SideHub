@@ -344,11 +344,16 @@ final class JITEnableContext {
         }
     }
 
+    /// Guards syslogStreaming, syslogSession and the syslog handlers. Lock order: tunnelLock, then syslogLock.
+    private let syslogLock = NSLock()
     private var syslogStreaming = false
     /// Long-lived users of the shared handles (syslog streams), by tunnel generation, and the frees
     /// that wait for them. Both guarded by tunnelLock.
     private var tunnelUsers: [UInt64: Int] = [:]
     private var deferredFrees: [UInt64: () -> Void] = [:]
+    /// Serializes FFI calls on the current adapter. Replaced with each new tunnel, so a call stuck on
+    /// a dead adapter never blocks invalidation, a new tunnel or calls on the new one.
+    private var handleUseLock = NSLock()
     private var syslogLineHandler: SyslogLineHandler?
     private var syslogErrorHandler: SyslogErrorHandler?
 
@@ -609,34 +614,63 @@ final class JITEnableContext {
         }
     }
 
-    /// Runs `body` with the shared tunnel's handles while holding `tunnelLock`, so the handles
-    /// can't be freed (by invalidateTunnel or a new tunnel) while in use. `body` must not call
-    /// ensureTunnel/startTunnel/withConnectedTunnel/invalidateTunnel (NSLock isn't recursive).
+    /// The shared tunnel's handles, registered as in use: they stay allocated until
+    /// releaseTunnelUser(generation) even if the tunnel is invalidated or replaced meanwhile.
+    private struct TunnelUse {
+        let adapter: OpaquePointer
+        let handshake: OpaquePointer
+        let generation: UInt64
+        let useLock: NSLock
+    }
+
+    private func acquireTunnel(configuration: DeviceConnectionContext.Configuration) -> TunnelUse? {
+        tunnelLock.lock()
+        defer { tunnelLock.unlock() }
+        guard tunnelConfiguration == configuration, let adapter, let handshake else { return nil }
+        tunnelUsers[tunnelGeneration, default: 0] += 1
+        return TunnelUse(adapter: adapter, handshake: handshake, generation: tunnelGeneration, useLock: handleUseLock)
+    }
+
+    /// Ends one use of a tunnel generation; frees its handles if it was retired and this was the last user.
+    private func releaseTunnelUser(_ generation: UInt64) {
+        tunnelLock.lock()
+        let remaining = (tunnelUsers[generation] ?? 1) - 1
+        tunnelUsers[generation] = remaining > 0 ? remaining : nil
+        let deferredFree = remaining > 0 ? nil : deferredFrees.removeValue(forKey: generation)
+        tunnelLock.unlock()
+        deferredFree?()
+    }
+
+    /// Runs `body` with the shared tunnel's handles. The handles can't be freed while it runs, but
+    /// `tunnelLock` is not held, so a call stuck on a dead adapter doesn't block invalidation or a
+    /// new tunnel. Calls on the same adapter are serialized; `body` must not re-enter the tunnel API.
+    private func withTunnel<T>(_ use: TunnelUse, _ body: (OpaquePointer, OpaquePointer) throws -> T) rethrows -> T {
+        defer { releaseTunnelUser(use.generation) }
+        use.useLock.lock()
+        defer { use.useLock.unlock() }
+        return try body(use.adapter, use.handshake)
+    }
+
     func withConnectedTunnel<T>(
         configuration: DeviceConnectionContext.Configuration,
         _ body: (OpaquePointer, OpaquePointer) throws -> T
     ) throws -> T {
-        tunnelLock.lock()
-        defer { tunnelLock.unlock() }
+        guard let use = acquireTunnel(configuration: configuration) else { throw CancellationError() }
+        return try withTunnel(use, body)
+    }
 
-        guard tunnelConfiguration == configuration, let adapter, let handshake else {
-            throw CancellationError()
-        }
-        return try body(adapter, handshake)
+    private func tunnelNotConnectedError(_ configuration: DeviceConnectionContext.Configuration) -> NSError {
+        ConnectionDiagnostics.annotate(
+            makeError("Tunnel is not connected", code: Self.tunnelNotConnectedCode),
+            stage: .tunnel, targetIP: configuration.targetIPAddress)
     }
 
     /// Like withConnectedTunnel for the current settings, but reports a missing tunnel as a
     /// connection error (code tunnelNotConnectedCode) instead of a cancellation.
     func withCurrentTunnel<T>(_ body: (OpaquePointer, OpaquePointer) throws -> T) throws -> T {
         let configuration = DeviceConnectionContext.Configuration()
-        tunnelLock.lock()
-        defer { tunnelLock.unlock() }
-        guard tunnelConfiguration == configuration, let adapter, let handshake else {
-            throw ConnectionDiagnostics.annotate(
-                makeError("Tunnel is not connected", code: Self.tunnelNotConnectedCode),
-                stage: .tunnel, targetIP: configuration.targetIPAddress)
-        }
-        return try body(adapter, handshake)
+        guard let use = acquireTunnel(configuration: configuration) else { throw tunnelNotConnectedError(configuration) }
+        return try withTunnel(use, body)
     }
 
     /// Generation of the shared tunnel; changes whenever it is replaced or invalidated.
@@ -647,8 +681,8 @@ final class JITEnableContext {
     }
 
     /// Drops the shared tunnel (e.g. after the VPN or network changed) so the next user reconnects
-    /// instead of reusing dead handles. Blocks while a withConnectedTunnel body is running, so call
-    /// it off the main thread. With `generation`, does nothing if the tunnel was replaced since.
+    /// instead of reusing dead handles. Never waits for running device calls (their handles are freed
+    /// when they finish). With `generation`, does nothing if the tunnel was replaced since.
     func invalidateTunnel(generation: UInt64? = nil, reason: String = "invalidated") {
         tunnelLock.lock()
         defer { tunnelLock.unlock() }
@@ -674,12 +708,18 @@ final class JITEnableContext {
             if let oldHandshake { rsd_handshake_free(oldHandshake) }
             if let oldAdapter { adapter_free(oldAdapter) }
         }
+        handleUseLock = NSLock()
+        syslogLock.lock()
+        var errorHandler: SyslogErrorHandler?
         if syslogStreaming {
-            let errorHandler = syslogErrorHandler
+            errorHandler = syslogErrorHandler
             syslogStreaming = false
             syslogSession &+= 1
             syslogLineHandler = nil
             syslogErrorHandler = nil
+        }
+        syslogLock.unlock()
+        do {
             if let errorHandler {
                 let error = makeError("Device log stream stopped: tunnel \(reason)", code: Self.tunnelNotConnectedCode)
                 DispatchQueue.main.async { errorHandler(error) }
@@ -696,14 +736,19 @@ final class JITEnableContext {
         for configuration: DeviceConnectionContext.Configuration,
         resolve: (OpaquePointer, OpaquePointer) throws -> DeveloperDiskImage
     ) throws -> DeveloperDiskImage {
-        try withConnectedTunnel(configuration: configuration) { adapter, handshake in
-            if let connectedDeveloperDiskImage {
-                return connectedDeveloperDiskImage
-            }
-            let image = try resolve(adapter, handshake)
-            connectedDeveloperDiskImage = image
-            return image
+        guard let use = acquireTunnel(configuration: configuration) else { throw CancellationError() }
+        tunnelLock.lock()
+        let cached = use.generation == tunnelGeneration ? connectedDeveloperDiskImage : nil
+        tunnelLock.unlock()
+        if let cached {
+            releaseTunnelUser(use.generation)
+            return cached
         }
+        let image = try withTunnel(use, resolve)
+        tunnelLock.lock()
+        if use.generation == tunnelGeneration { connectedDeveloperDiskImage = image }
+        tunnelLock.unlock()
+        return image
     }
 
     func withFreshDebugTunnel<T>(
@@ -1172,64 +1217,58 @@ final class JITEnableContext {
     }
 
     func startSyslogRelay(handler: @escaping SyslogLineHandler, onError: @escaping SyslogErrorHandler) {
-        do {
-            try ensureTunnel()
-        } catch let nsError as NSError {
-            onError(nsError)
-            return
-        } catch {
-            onError(makeError(error.localizedDescription))
+        syslogLock.lock()
+        guard !syslogStreaming else {
+            syslogLock.unlock()
             return
         }
-
-        guard !syslogStreaming else { return }
-
         syslogStreaming = true
         syslogSession &+= 1
         let session = syslogSession
-        // One queue per stream: a stream stuck reading from a dead tunnel never blocks the next one.
-        let queue = DispatchQueue(label: "com.stik.syslogrelay.\(session)")
         syslogLineHandler = handler
         syslogErrorHandler = onError
+        syslogLock.unlock()
 
+        // One queue per stream: a stream stuck reading from a dead tunnel never blocks the next one.
+        // Building the tunnel happens here too, never on the caller's (main) thread.
+        let queue = DispatchQueue(label: "com.stik.syslogrelay.\(session)", qos: .utility)
         queue.async { [weak self] in
             guard let self else { return }
-            var connected: OpaquePointer?
-            var generation: UInt64 = 0
             do {
-                // Connect while holding the tunnel lock and register as a user of these handles;
-                // retiring them later ends this stream and defers their free until it has ended.
-                let ffiError = try self.withCurrentTunnel { adapter, handshake in
-                    let ffiError = syslog_relay_connect_rsd(adapter, handshake, &connected)
-                    if ffiError == nil, connected != nil {
-                        generation = self.tunnelGeneration
-                        self.tunnelUsers[generation, default: 0] += 1
-                    }
-                    return ffiError
-                }
-                if let ffiError {
-                    self.handleSyslogFailure(self.error(from: ffiError, fallback: "Failed to connect to syslog relay"), session: session)
-                    return
-                }
+                try self.ensureTunnel()
             } catch {
                 self.handleSyslogFailure(error as NSError, session: session)
                 return
             }
+            guard self.isSyslogSessionActive(session) else { return }
+
+            let configuration = DeviceConnectionContext.Configuration()
+            guard let use = self.acquireTunnel(configuration: configuration) else {
+                self.handleSyslogFailure(self.tunnelNotConnectedError(configuration), session: session)
+                return
+            }
+            // This stream stays registered as a user of these handles until it ends; retiring them
+            // stops the stream and defers their free until then.
+            var connected: OpaquePointer?
+            use.useLock.lock()
+            let connectError = syslog_relay_connect_rsd(use.adapter, use.handshake, &connected)
+            use.useLock.unlock()
+            if let connectError {
+                self.releaseTunnelUser(use.generation)
+                self.handleSyslogFailure(self.error(from: connectError, fallback: "Failed to connect to syslog relay"), session: session)
+                return
+            }
             guard let client = connected else {
+                self.releaseTunnelUser(use.generation)
                 self.handleSyslogFailure(self.makeError("Failed to connect to syslog relay"), session: session)
                 return
             }
             defer {
                 syslog_relay_client_free(client)
-                self.tunnelLock.lock()
-                let remaining = (self.tunnelUsers[generation] ?? 1) - 1
-                self.tunnelUsers[generation] = remaining > 0 ? remaining : nil
-                let deferredFree = remaining > 0 ? nil : self.deferredFrees.removeValue(forKey: generation)
-                self.tunnelLock.unlock()
-                deferredFree?()
+                self.releaseTunnelUser(use.generation)
             }
 
-            while self.syslogStreaming, self.syslogSession == session {
+            while self.isSyslogSessionActive(session) {
                 var message: UnsafeMutablePointer<CChar>?
                 let ffiError = syslog_relay_next(client, &message)
                 if let ffiError {
@@ -1247,22 +1286,38 @@ final class JITEnableContext {
                 let line = String(cString: message)
                 idevice_string_free(message)
 
-                if self.syslogSession == session, let handler = self.syslogLineHandler {
+                if let handler = self.syslogLineHandler(for: session) {
                     DispatchQueue.main.async {
                         handler(line)
                     }
                 }
             }
 
+            self.syslogLock.lock()
             if self.syslogSession == session {
                 self.syslogStreaming = false
                 self.syslogLineHandler = nil
                 self.syslogErrorHandler = nil
             }
+            self.syslogLock.unlock()
         }
     }
 
+    private func isSyslogSessionActive(_ session: UInt64) -> Bool {
+        syslogLock.lock()
+        defer { syslogLock.unlock() }
+        return syslogStreaming && syslogSession == session
+    }
+
+    private func syslogLineHandler(for session: UInt64) -> SyslogLineHandler? {
+        syslogLock.lock()
+        defer { syslogLock.unlock() }
+        return syslogSession == session ? syslogLineHandler : nil
+    }
+
     func stopSyslogRelay() {
+        syslogLock.lock()
+        defer { syslogLock.unlock() }
         guard syslogStreaming else { return }
 
         syslogStreaming = false
@@ -1292,12 +1347,16 @@ final class JITEnableContext {
     }
 
     private func handleSyslogFailure(_ error: NSError, session: UInt64) {
-        guard syslogSession == session else { return }
+        syslogLock.lock()
+        guard syslogSession == session else {
+            syslogLock.unlock()
+            return
+        }
         syslogStreaming = false
-
         let errorHandler = syslogErrorHandler
         syslogLineHandler = nil
         syslogErrorHandler = nil
+        syslogLock.unlock()
 
         if let errorHandler {
             DispatchQueue.main.async {

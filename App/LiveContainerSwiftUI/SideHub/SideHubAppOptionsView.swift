@@ -26,8 +26,7 @@ struct SideHubAppOptionsView: View {
             Form {
                 Section {
                     HStack(spacing: 14) {
-                        Image(uiImage: model.appInfo.iconIsDarkIcon(scheme == .dark))
-                            .resizable().frame(width: 56, height: 56)
+                        SideHubAppIcon(model: model, size: 56)
                             .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(model.appInfo.displayName() ?? "").font(.headline)

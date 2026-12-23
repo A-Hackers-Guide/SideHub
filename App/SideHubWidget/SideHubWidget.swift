@@ -76,8 +76,18 @@ struct SHProvider: AppIntentTimelineProvider {
 
     func timeline(for configuration: SHChooseWidgetIntent, in context: Context) async -> Timeline<SHEntry> {
         let e = await entry(for: configuration, in: context)
-        let minutes = max(5, e.rendered.refreshMinutes ?? 15)
-        return Timeline(entries: [e], policy: .after(Date().addingTimeInterval(minutes * 60)))
+        let minutes = max(15, e.rendered.refreshMinutes ?? 15)
+        let refresh = e.date.addingTimeInterval(minutes * 60)
+        // A clock showing "now" would freeze at the run time: add one entry per minute for the next hour.
+        guard e.rendered.error == nil, e.rendered.showsLiveDate(around: e.date) else {
+            return Timeline(entries: [e], policy: .after(refresh))
+        }
+        let firstMinute = Calendar.current.dateInterval(of: .minute, for: e.date)?.end ?? e.date.addingTimeInterval(60)
+        let later = (0..<60).map { i -> SHEntry in
+            let date = firstMinute.addingTimeInterval(Double(i) * 60)
+            return SHEntry(date: date, rendered: e.rendered.shiftingNowDates(from: e.date, to: date), family: e.family)
+        }
+        return Timeline(entries: [e] + later, policy: .after(min(refresh, later.last?.date ?? refresh)))
     }
 
     private func entry(for configuration: SHChooseWidgetIntent, in context: Context) async -> SHEntry {
@@ -88,16 +98,18 @@ struct SHProvider: AppIntentTimelineProvider {
             return SHEntry(date: Date(), rendered: Self.message("No widgets yet", "Open SideHub → Widgets to make one", context),
                            family: family)
         }
-        let ctx = SHWidgetScript.Context(family: family, widget: chosen, apps: SHWidgetStore.loadApps(),
-                                         hub: SHWidgetStore.loadHub(), inWidget: true)
-        var rendered = await Task.detached(priority: .userInitiated) { SHWidgetScript.run(ctx) }.value
+        let runDate = Date()
+        var rendered = await SHWidgetScript.render {
+            SHWidgetScript.Context(family: family, widget: chosen, apps: SHWidgetStore.loadApps(),
+                                   hub: SHWidgetStore.loadHub(), inWidget: true)
+        }
         if rendered.error != nil, let cached = SHWidgetStore.cachedRendered(widget: chosen.id, family: family.rawValue) {
             rendered = cached   // keep showing the last good result if this run failed (e.g. offline)
             rendered.refreshMinutes = 15
         } else if rendered.error == nil {
             SHWidgetStore.cacheRendered(rendered, widget: chosen.id, family: family.rawValue)
         }
-        return SHEntry(date: Date(), rendered: rendered, family: family)
+        return SHEntry(date: runDate, rendered: rendered, family: family)
     }
 
     static func family(_ context: Context) -> SHWidgetFamily {

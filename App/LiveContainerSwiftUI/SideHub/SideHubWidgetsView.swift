@@ -15,8 +15,32 @@ import SideHubJIT
 final class SideHubWidgetLibrary: ObservableObject {
     static let shared = SideHubWidgetLibrary()
     @Published var widgets: [SHWidgetDefinition] = []
+    /// Every widgets.json write goes through this queue, in order (the app's only writer).
+    private static let writeQueue = DispatchQueue(label: "SideHub.widgets.write", qos: .utility)
+    /// False if widgets.json couldn't be read and couldn't be backed up: then it's never overwritten.
+    private var canWrite = true
 
-    init() { widgets = SHWidgetStore.loadWidgets() }
+    init() {
+        let loaded = SHWidgetStore.loadWidgetsChecked()
+        widgets = loaded.widgets
+        if loaded.damaged {
+            // Keep the unreadable file before anything overwrites it.
+            canWrite = SHWidgetStore.backUpWidgetsFile()
+            SideHubLog.log("widgets", canWrite ? "widgets.json was damaged; kept a widgets.bad-… copy"
+                                               : "widgets.json is damaged and couldn't be backed up; not saving widgets")
+        }
+    }
+
+    /// Keeps widgets' launch links current (called by SideHubWidgetSync.publish).
+    func updateLaunchURLs(_ url: (SHWidgetDefinition) -> String?) {
+        var changed = false
+        for i in widgets.indices {
+            guard let new = url(widgets[i]), widgets[i].launchURL != new else { continue }
+            widgets[i].launchURL = new
+            changed = true
+        }
+        if changed { persist(reload: false) }
+    }
 
     func save(_ widget: SHWidgetDefinition) {
         var w = widget
@@ -36,11 +60,12 @@ final class SideHubWidgetLibrary: ObservableObject {
         persist()
     }
 
-    private func persist() {
+    private func persist(reload: Bool = true) {
+        guard canWrite else { return }
         let snapshot = widgets
-        Task.detached(priority: .utility) {
+        Self.writeQueue.async {
             SHWidgetStore.saveWidgets(snapshot)
-            WidgetCenter.shared.reloadAllTimelines()
+            if reload { WidgetCenter.shared.reloadAllTimelines() }
         }
     }
 }
@@ -99,7 +124,7 @@ struct SideHubWidgetsView: View {
                     Button { showingHelp = true } label: { Image(systemName: "questionmark.circle") }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button { start(from: SideHubWidgetTemplates.quickLaunch) } label: { Image(systemName: "plus") }
+                    Button { start(from: SideHubWidgetTemplates.quickLaunch) } label: { Image(systemName: "plus").accessibilityLabel("New Widget") }
                 }
             }
             .sheet(item: $editing) { widget in
@@ -222,9 +247,11 @@ struct SideHubLivePreview: View {
 
     private func run() async {
         running = true
-        let ctx = SHWidgetScript.Context(family: family, widget: widget, apps: SHWidgetStore.loadApps(),
-                                         hub: SHWidgetStore.loadHub(), inWidget: false)
-        let result = await Task.detached(priority: .userInitiated) { SHWidgetScript.run(ctx) }.value
+        let widget = widget, family = family
+        let result = await SHWidgetScript.render {
+            SHWidgetScript.Context(family: family, widget: widget, apps: SHWidgetStore.loadApps(),
+                                   hub: SHWidgetStore.loadHub(), inWidget: false)
+        }
         guard !Task.isCancelled else { return }
         rendered = result
         running = false

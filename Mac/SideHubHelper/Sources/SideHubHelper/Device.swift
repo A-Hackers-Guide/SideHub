@@ -72,8 +72,9 @@ enum Shell {
                 timer.cancel()
                 // Give the handler a moment to deliver the last output, then stop reading.
                 _ = eof.wait(timeout: .now() + 2)
+                // No explicit close(): it could race a handler call already in flight. Removing the
+                // handler stops reading; the handle closes when the Pipe is released.
                 out.fileHandleForReading.readabilityHandler = nil
-                try? out.fileHandleForReading.close()
                 let text = String(data: buffer.data, encoding: .utf8) ?? ""
                 if p.terminationStatus == 0 {
                     continuation.resume(returning: text)

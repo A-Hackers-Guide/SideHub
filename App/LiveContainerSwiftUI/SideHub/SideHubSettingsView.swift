@@ -190,7 +190,7 @@ struct SideHubSettingsView: View {
         } header: {
             Text("Mac")
         } footer: {
-            Text("Optional. SideHub Helper in your Mac's menu bar sends pairing files, warns before expiry and reinstalls SideHub over USB or Wi-Fi as a backup.")
+            Text("Optional. SideHub Helper in your Mac's menu bar warns before expiry and reinstalls SideHub over USB or Wi-Fi as a backup, so it never stays expired.")
         }
     }
 

@@ -27,7 +27,14 @@ final class TunnelManager: ObservableObject {
 
     private let pathMonitor = NWPathMonitor()
     private let pathQueue = DispatchQueue(label: "sidehub.tunnel.path")
-    private var lastPathSignature: String?
+    private var lastPathState: PathState?
+
+    private struct PathState: Equatable, CustomStringConvertible {
+        let wifi: Bool
+        let cellular: Bool
+        let vpn: Set<String>
+        var description: String { "wifi=\(wifi) cellular=\(cellular) vpn=[\(vpn.sorted().joined(separator: ","))]" }
+    }
     private var pathChangeWork: DispatchWorkItem?
     private static let invalidationQueue = DispatchQueue(label: "sidehub.tunnel.invalidate", qos: .userInitiated)
 
@@ -77,11 +84,11 @@ final class TunnelManager: ObservableObject {
         pathMonitor.start(queue: pathQueue)
     }
 
-    /// Wi-Fi / cellular / VPN (utun with an IPv4 address) as one comparable string.
-    private static func pathSignature(_ path: NWPath) -> String {
-        let wifi = path.availableInterfaces.contains { $0.type == .wifi }
-        let cellular = path.availableInterfaces.contains { $0.type == .cellular }
-        return "wifi=\(wifi) cellular=\(cellular) vpn=[\(vpnInterfaces().joined(separator: ","))]"
+    /// Wi-Fi / cellular / VPN (utun interfaces with an IPv4 address).
+    private static func pathState(_ path: NWPath) -> PathState {
+        PathState(wifi: path.availableInterfaces.contains { $0.type == .wifi },
+                  cellular: path.availableInterfaces.contains { $0.type == .cellular },
+                  vpn: Set(vpnInterfaces()))
     }
 
     private static func vpnInterfaces() -> [String] {
@@ -102,12 +109,17 @@ final class TunnelManager: ObservableObject {
     }
 
     private func pathDidChange(_ path: NWPath) {
-        let signature = Self.pathSignature(path)
-        let previous = lastPathSignature
-        lastPathSignature = signature
-        guard let previous, previous != signature else { return }
-        SideHubNetLog.log("Network changed: \(previous) → \(signature)")
-        DispatchQueue.main.async {
+        let state = Self.pathState(path)
+        let previous = lastPathState
+        lastPathState = state
+        guard let previous, previous != state else { return }
+        // Only a utun appearing (another VPN or a system tunnel) doesn't affect a working loopback tunnel.
+        let onlyAddedVPN = previous.wifi == state.wifi && previous.cellular == state.cellular
+            && previous.vpn.isSubset(of: state.vpn)
+        SideHubNetLog.log("Network changed: \(previous) → \(state)")
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if onlyAddedVPN && self.isConnected { return }
             // Debounced: interfaces often change several times in a row.
             self.pathChangeWork?.cancel()
             let work = DispatchWorkItem { [weak self] in

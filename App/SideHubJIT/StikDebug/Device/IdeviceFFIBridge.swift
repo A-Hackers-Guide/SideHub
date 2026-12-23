@@ -81,7 +81,13 @@ private enum IdeviceBridge {
         _ body: (OpaquePointer, OpaquePointer) throws -> T
     ) throws -> T {
         try context.ensureTunnel()
-        return try context.withCurrentTunnel(body)
+        do {
+            return try context.withCurrentTunnel(body)
+        } catch let error as NSError where error.domain == "StikDebug" && error.code == JITEnableContext.tunnelNotConnectedCode {
+            // The tunnel was invalidated between ensureTunnel and use (e.g. a network change): build it once more.
+            try context.ensureTunnel()
+            return try context.withCurrentTunnel(body)
+        }
     }
 
     static func connectClient(
@@ -702,14 +708,19 @@ extension JITEnableContext {
         }
     }
 
-    func ideviceInfoInit() throws -> OpaquePointer {
+    /// All lockdown values as plist XML (free with plist_mem_free). Uses a short-lived lockdown
+    /// client inside the tunnel scope, so no client outlives an invalidated tunnel.
+    func ideviceInfoXML() throws -> UnsafeMutablePointer<CChar>? {
         try IdeviceBridge.withTunnelHandles(for: self) { adapter, handshake in
-            try IdeviceBridge.connectClient(
+            try IdeviceBridge.withConnectedClient(
                 fallback: "Failed to connect to lockdownd",
                 missingClientMessage: "Lockdownd client was not created",
                 domain: "profiles",
-                connect: { lockdownd_connect_rsd(adapter, handshake, $0) }
-            )
+                connect: { lockdownd_connect_rsd(adapter, handshake, $0) },
+                cleanup: { lockdownd_client_free($0) }
+            ) { client in
+                try ideviceInfoGetXML(withLockdownClient: client)
+            }
         }
     }
 

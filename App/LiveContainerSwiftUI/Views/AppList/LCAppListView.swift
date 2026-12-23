@@ -241,7 +241,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                                     Task{ await startInstallFromUrl() }
                                 })
                             } label: {
-                                Label("add", systemImage: "plus")
+                                Label("Add App", systemImage: "plus")
                             }
                             
                         } else {
@@ -471,6 +471,7 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
             app.delegate = self
         }
         applySideHubJITDefault()
+        SideHubNotificationPresenter.install()
         SideHubStatus.shared.start()
         SideHubLog.log("app", "SideHub \(Bundle.main.infoDictionary?["SHVersion"] as? String ?? "1.0") opened on iOS \(UIDevice.current.systemVersion)")
         if !setupComplete { showSideHubSetup = true }

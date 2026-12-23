@@ -78,8 +78,7 @@ struct SHNodeView: View {
                 Image(systemName: "photo").foregroundStyle(.secondary)
             }
         case "appicon":
-            if let path = node.appBundlePath, let url = SHWidgetStore.iconURL(forBundlePath: path),
-               let image = UIImage(contentsOfFile: url.path) {
+            if let path = node.appBundlePath, let image = SHIconCache.image(forBundlePath: path) {
                 imageView(Image(uiImage: image))
             } else {
                 Image(systemName: "app.dashed").resizable().scaledToFit().foregroundStyle(.secondary)
@@ -89,16 +88,21 @@ struct SHNodeView: View {
             if let length = node.length { Spacer().frame(width: length, height: length) } else { Spacer(minLength: 0) }
         case "progress":
             if node.dateStyle == "circular" {
-                Gauge(value: node.value ?? 0) { EmptyView() }
+                Gauge(value: progressValue) { EmptyView() }
                     .gaugeStyle(.accessoryCircularCapacity)
                     .tint(node.color.map { SHColor.parse($0) } ?? .accentColor)
             } else {
-                ProgressView(value: node.value ?? 0)
+                ProgressView(value: progressValue)
                     .tint(node.color.map { SHColor.parse($0) } ?? .accentColor)
             }
         default:
             EmptyView()
         }
+    }
+
+    private var progressValue: Double {
+        guard let v = node.value, v.isFinite else { return 0 }
+        return max(0, min(1, v))
     }
 
     @ViewBuilder private var children: some View {
@@ -135,6 +139,23 @@ struct SHNodeView: View {
             .frame(width: node.width.map { CGFloat($0) }, height: node.height.map { CGFloat($0) })
             .clipShape(RoundedRectangle(cornerRadius: node.cornerRadius ?? 0, style: .continuous))
     }
+}
+
+// MARK: - App icons
+
+/// App icons read from the App Group once, not on every redraw.
+enum SHIconCache {
+    private static let cache = NSCache<NSString, UIImage>()
+
+    static func image(forBundlePath path: String) -> UIImage? {
+        if let image = cache.object(forKey: path as NSString) { return image }
+        guard let url = SHWidgetStore.iconURL(forBundlePath: path), let image = UIImage(contentsOfFile: url.path) else { return nil }
+        cache.setObject(image, forKey: path as NSString)
+        return image
+    }
+
+    /// Call after rewriting icon files.
+    static func removeAll() { cache.removeAllObjects() }
 }
 
 // MARK: - Modifiers

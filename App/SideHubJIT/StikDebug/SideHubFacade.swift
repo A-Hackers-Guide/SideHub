@@ -124,6 +124,8 @@ public enum SideHubJIT {
         public let message: String
         /// A short note for the log, e.g. "cellular, VPN on".
         public let detail: String
+        /// True when the fix is "turn on Airplane Mode" (cellular-only, VPN fine).
+        public var needsAirplaneMode: Bool = false
     }
 
     public static func connectionAdvice(for error: Error) -> ConnectionAdvice {
@@ -161,7 +163,7 @@ public enum SideHubJIT {
         """
         let cellularProblems: [ConnectionDiagnosis.Problem] = [.cellular, .loopbackInterrupted, .serviceUnreachable, .unknown]
         if diagnosis.problem == .cellular || (onCellularOnly && cellularProblems.contains(diagnosis.problem)) {
-            return ConnectionAdvice(title: "Turn on Airplane Mode for a moment", message: airplane, detail: detail)
+            return ConnectionAdvice(title: "Turn on Airplane Mode for a moment", message: airplane, detail: detail, needsAirplaneMode: true)
         }
         switch diagnosis.problem {
         case .noVPN:
@@ -187,6 +189,22 @@ public enum SideHubJIT {
             if String(cString: interface.pointee.ifa_name).hasPrefix("utun"),
                interface.pointee.ifa_flags & UInt32(IFF_UP) != 0,
                interface.pointee.ifa_addr?.pointee.sa_family == UInt8(AF_INET) { return true }
+        }
+        return false
+    }
+
+    /// True while cellular is the only network (no Wi-Fi), the case where JIT can't connect.
+    public static var isOnCellularOnly: Bool {
+        ConnectionDiagnostics.networkConditions().map { $0.cellular && !$0.wifi } ?? false
+    }
+
+    /// Waits until cellular stops being the only network (Airplane Mode on, or Wi-Fi joined).
+    /// Returns false on timeout or cancellation.
+    public static func waitUntilOffCellular(timeout: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline, !Task.isCancelled {
+            if !isOnCellularOnly { return true }
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
         return false
     }
