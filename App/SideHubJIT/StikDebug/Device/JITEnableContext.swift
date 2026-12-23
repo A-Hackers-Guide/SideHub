@@ -51,7 +51,9 @@ final class RemotePairingPortResolver {
             NSLog("[StikDebug] Ignoring invalid manual Remote Pairing port: %@", override)
         }
 
+        let started = DispatchTime.now()
         let result = discover(targetIPAddress: targetIPAddress, timeout: timeout)
+        SideHubNetLog.log("Port discovery for \(targetIPAddress): \(result.source == "Bonjour" ? "found port \(result.port) via Bonjour" : "Bonjour found nothing usable, using fallback port \(result.port)") (\(SideHubNetLog.ms(since: started)))")
         record(targetIPAddress: targetIPAddress, port: result.port, source: result.source)
         return result.port
     }
@@ -100,6 +102,7 @@ final class RemotePairingPortResolver {
         self.browser = browser
         browser.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self, !self.finished else { return }
+            SideHubNetLog.log("Bonjour _remotepairing._tcp results: " + (results.isEmpty ? "none" : results.map { "\($0.endpoint) on [\($0.interfaces.map(\.name).joined(separator: ","))]" }.joined(separator: "; ")))
             let candidates = results.compactMap { result -> (endpoint: NWEndpoint, isLoopback: Bool)? in
                 guard case .service = result.endpoint else { return nil }
                 let isLoopback = result.interfaces.contains { $0.name.hasPrefix("lo") }
@@ -122,6 +125,7 @@ final class RemotePairingPortResolver {
             }
             connection.stateUpdateHandler = { [weak self, weak connection] state in
                 guard let self, let connection, self.connection === connection, !self.finished else { return }
+                SideHubNetLog.log("Bonjour resolve \(selected.endpoint): state \(state); path \(connection.currentPath.map { "\($0.status) remote=\($0.remoteEndpoint.map { "\($0)" } ?? "-") local=\($0.localEndpoint.map { "\($0)" } ?? "-")" } ?? "-")")
                 switch state {
                 case .ready, .waiting:
                     self.recordResolvedPort(from: connection)
@@ -134,6 +138,7 @@ final class RemotePairingPortResolver {
             connection.start(queue: self.discoveryQueue)
         }
         browser.stateUpdateHandler = { [weak self] state in
+            SideHubNetLog.log("Bonjour browser state: \(state)")
             if case .failed = state {
                 self?.finishDiscovery()
             }
@@ -438,6 +443,9 @@ final class JITEnableContext {
             throw makeError("Invalid target network address.", code: -18)
         }
         withUnsafeMutableBytes(of: &socketAddress) { _ = address.copyBytes(to: $0) }
+        SideHubNetLog.snapshot("Tunnel attempt to \(PairedDeviceDiscovery.numericHost(address) ?? deviceIP):\(remotePairingPort.map(String.init) ?? "?")")
+        SideHubNetLog.probe(address)
+        let tunnelStarted = DispatchTime.now()
         var tunnel = TunnelHandles()
         let ffiError = (target?.hostname ?? hostname).withCString { hostname in
             withUnsafePointer(to: &socketAddress) { pointer in
@@ -458,9 +466,12 @@ final class JITEnableContext {
 
         if let ffiError {
             tunnel.free()
+            let made = error(from: ffiError, fallback: "Failed to create tunnel")
+            SideHubNetLog.log("Tunnel handshake failed after \(SideHubNetLog.ms(since: tunnelStarted)): \(SideHubNetLog.describe(made))")
             throw ConnectionDiagnostics.annotate(error(from: ffiError, fallback: "Failed to create tunnel"), stage: .tunnel, targetIP: deviceIP, port: remotePairingPort)
         }
 
+        SideHubNetLog.log("Tunnel handshake \(tunnel.adapter != nil && tunnel.handshake != nil ? "succeeded" : "returned no handles") after \(SideHubNetLog.ms(since: tunnelStarted))")
         guard tunnel.adapter != nil, tunnel.handshake != nil else {
             var incompleteTunnel = tunnel
             incompleteTunnel.free()
@@ -482,6 +493,7 @@ final class JITEnableContext {
                     for: error as NSError, targetIP: configuration.targetIPAddress, retries: retries
                 ) else { throw error }
                 retries += 1
+                SideHubNetLog.log("Retrying tunnel (retry \(retries)) in \(delay) s")
                 Thread.sleep(forTimeInterval: delay)
                 continue
             }
@@ -542,6 +554,8 @@ final class JITEnableContext {
         tunnelLock.unlock()
         if !canReuseTunnel {
             try startTunnel(configuration: configuration)
+        } else {
+            SideHubNetLog.log("Reusing the open tunnel")
         }
     }
 

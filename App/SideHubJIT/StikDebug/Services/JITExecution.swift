@@ -19,7 +19,9 @@ enum JITExecution {
         defer { keepAlive.invalidate() }
         let failure: Error?
         do {
+            let waitStarted = DispatchTime.now()
             let configuration = try waitForDevice()
+            SideHubNetLog.log("Device ready for JIT after \(SideHubNetLog.ms(since: waitStarted)) (tunnel up, disk image mounted)")
             let script = scriptData.map { (data: $0, name: scriptName ?? bundleID ?? "Script") }
                 ?? bundleID.flatMap { ScriptStore.preferredScript(for: $0) }
             let callback: DebugAppCallback? = if ProcessInfo.processInfo.hasTXM, let script {
@@ -48,11 +50,14 @@ enum JITExecution {
                 ])
             }
             failure = nil
+            SideHubNetLog.log("JIT run finished without error")
         } catch is CancellationError {
+            SideHubNetLog.log("JIT run cancelled: connection settings changed")
             failure = NSError(domain: "StikDebug", code: -1, userInfo: [
                 NSLocalizedDescriptionKey: String(localized: "The device connection settings changed. Try again.")
             ])
         } catch {
+            SideHubNetLog.log("JIT run failed: \(SideHubNetLog.describe(error))")
             LogManager.shared.addErrorLog(error.localizedDescription)
             failure = error
         }
@@ -78,8 +83,10 @@ enum JITExecution {
                                                onOutput: KeepAliveLiveActivity.isEnabled ? keepAlive.scriptDidLog : nil)
             } catch {
                 semaphore.signal()
+                SideHubNetLog.log("JIT script threw: \(SideHubNetLog.describe(error))")
                 LogManager.shared.addErrorLog("Script error: \(error.localizedDescription)")
             }
+            SideHubNetLog.log("JIT script \(name) for PID \(pid): succeeded=\(succeeded) detachConfirmed=\(model.didConfirmDetach) attachUnconfirmed=\(model.attachUnconfirmed)")
             return model.didConfirmDetach
         }
     }
@@ -98,10 +105,14 @@ enum JITExecution {
                         error: tunnel.lastError)
             }
             guard configuration == .init() else { throw CancellationError() }
-            if let error = state.error { throw error }
+            if let error = state.error {
+                SideHubNetLog.log("Waiting for device: tunnel reported error: \(SideHubNetLog.describe(error))")
+                throw error
+            }
             if state.ready { return configuration }
             Thread.sleep(forTimeInterval: 0.2)
         } while ContinuousClock.now < deadline
+        SideHubNetLog.log("Waiting for device: timed out after 20 s (tunnel or disk image not ready)")
         throw NSError(domain: "StikDebug", code: -1, userInfo: [
             NSLocalizedDescriptionKey: "The device connection or Developer Disk Image wasn’t ready in time. Wait for StikDebug to finish connecting, then try again.".localized
         ])

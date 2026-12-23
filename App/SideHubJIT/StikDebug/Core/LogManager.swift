@@ -51,6 +51,7 @@ final class LogManager: ObservableObject {
             .first(where: { message.hasPrefix($0) })
             .map { String(message.dropFirst($0.count)) } ?? message
 
+        SideHubLog.log("engine", "\(type.rawValue): \(clean)")
         DispatchQueue.main.async {
             self.logs.append(LogEntry(timestamp: Date(), type: type, message: clean))
             if type == .error { self.errorCount += 1 }

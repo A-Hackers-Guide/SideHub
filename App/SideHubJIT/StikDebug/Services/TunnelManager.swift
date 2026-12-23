@@ -64,7 +64,11 @@ final class TunnelManager: ObservableObject {
             finishMissingPairingFile(targetIP: targetIP, showErrorUI: showErrorUI)
             return
         }
-        guard reconnect || !isConnected || connectedConfiguration != configuration else { return }
+        guard reconnect || !isConnected || connectedConfiguration != configuration else {
+            SideHubNetLog.log("Tunnel already connected; not reconnecting")
+            return
+        }
+        SideHubNetLog.log("Starting tunnel to \(targetIP) (reconnect=\(reconnect))")
 
         lastError = nil
         lastDiagnosis = nil
@@ -100,6 +104,7 @@ final class TunnelManager: ObservableObject {
                     self.restartPending = false
                     self.start(showErrorUI: showErrorUI, reconnect: true)
                 } else if allowsDelayedRetry, diagnosis?.problem == .loopbackInterrupted {
+                    SideHubNetLog.log("Tunnel failed (\(SideHubNetLog.describe(error(result)))); loopback interrupted, retrying in 3 s")
                     self.isRetrying = true
                     DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                         let settingsChanged = DeviceConnectionContext.Configuration() != configuration || self.restartPending
@@ -146,6 +151,12 @@ final class TunnelManager: ObservableObject {
             return
         }
 
+        switch result {
+        case .success:
+            SideHubNetLog.log("Tunnel connected" + (notice.map { " (\($0))" } ?? ""))
+        case .failure(let error):
+            SideHubNetLog.log("Tunnel failed: \(SideHubNetLog.describe(error)); diagnosis: \(diagnosis.map { "\($0.problem)" } ?? "none")")
+        }
         switch result {
         case .success:
             DeviceConnectionContext.recordSuccessfulLoopbackConnection(to: targetIP)
@@ -236,6 +247,11 @@ final class TunnelManager: ObservableObject {
             DispatchQueue.main.async(execute: work)
         }
     }
+}
+
+private func error(_ result: Result<Void, NSError>) -> Error {
+    if case .failure(let e) = result { return e }
+    return NSError(domain: "SideHub", code: 0)
 }
 
 func startTunnelInBackground(showErrorUI: Bool = true, reconnect: Bool = false) {
