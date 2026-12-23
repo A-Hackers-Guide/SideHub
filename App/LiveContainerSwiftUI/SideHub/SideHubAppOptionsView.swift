@@ -54,10 +54,11 @@ struct SideHubAppOptionsView: View {
                 Section {
                     Button { backUp() } label: { Label("Back Up Saves", systemImage: "externaldrive.badge.plus") }
                     Button { picking = .restore; showingPicker = true } label: { Label("Restore Saves…", systemImage: "externaldrive.badge.timemachine") }
+                    Button { SideHubHomeScreenIcon.add(model) } label: { Label("Add to Home Screen", systemImage: "plus.app") }
                     Button {
                         UIPasteboard.general.string = SideHubAppGrid.launchURL(for: model)
-                        message = "Link copied. In Shortcuts, make a shortcut that opens it and add it to your Home Screen."
-                    } label: { Label("Copy Home Screen Link", systemImage: "plus.app") }
+                        message = "Link copied. Opening it launches this app through SideHub."
+                    } label: { Label("Copy Link", systemImage: "link") }
                 } header: {
                     Text("Saves & shortcuts")
                 }

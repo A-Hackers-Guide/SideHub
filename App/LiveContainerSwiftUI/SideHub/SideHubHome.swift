@@ -138,8 +138,11 @@ struct SideHubAppGrid: View {
             Label("Launch with JIT", systemImage: "bolt.fill")
         }
         Button {
+            SideHubHomeScreenIcon.add(app)
+        } label: { Label("Add to Home Screen", systemImage: "plus.app") }
+        Button {
             UIPasteboard.general.string = SideHubAppGrid.launchURL(for: app)
-        } label: { Label("Copy Home Screen link", systemImage: "plus.app") }
+        } label: { Label("Copy Link", systemImage: "link") }
         Divider()
         Button {
             let target = SideHubBackup.target(for: app)
