@@ -74,9 +74,11 @@ enum SideHubHomeScreenIcon {
             "Icon": iconPNG(for: app, name: name),
             "IsRemovable": true,
             "Precomposed": true,
-            "FullScreen": true,
+            // Not a web app: a full-screen clip gets its own window that stays in the app switcher.
+            // A plain clip makes iOS hand the sidehub:// link straight to SideHub.
+            "FullScreen": false,
         ]
-        // Ask iOS to hand the link straight to SideHub instead of opening a web-app window first.
+        // Ask iOS to hand the link straight to SideHub.
         // Apple documents this key for MDM installs; if iOS ignores it, the icon still works as before.
         if let bundleID = Bundle.main.bundleIdentifier {
             clip["TargetApplicationBundleIdentifier"] = bundleID
