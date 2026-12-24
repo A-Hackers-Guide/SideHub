@@ -63,7 +63,7 @@ enum SideHubHomeScreenIcon {
         // Stable per app (and container), so adding it again replaces the old icon instead of doubling it.
         let key = ((app.appInfo.relativeBundlePath ?? name) + "." + (app.uiSelectedContainer?.folderName ?? ""))
             .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
-        let clip: [String: Any] = [
+        var clip: [String: Any] = [
             "PayloadType": "com.apple.webClip.managed",
             "PayloadVersion": 1,
             "PayloadIdentifier": "com.sidehub.homescreen.\(key).clip",
@@ -76,6 +76,11 @@ enum SideHubHomeScreenIcon {
             "Precomposed": true,
             "FullScreen": true,
         ]
+        // Ask iOS to hand the link straight to SideHub instead of opening a web-app window first.
+        // Apple documents this key for MDM installs; if iOS ignores it, the icon still works as before.
+        if let bundleID = Bundle.main.bundleIdentifier {
+            clip["TargetApplicationBundleIdentifier"] = bundleID
+        }
         let profile: [String: Any] = [
             "PayloadType": "Configuration",
             "PayloadVersion": 1,
