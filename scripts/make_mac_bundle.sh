@@ -38,6 +38,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSAppleEventsUsageDescription</key><string>Shows SideHub expiry notifications.</string>
 </dict></plist>
 PLIST
+xattr -cr "$APP"
 codesign --force --deep --sign - "$APP"
 
 # After install: point the helper at the SideHub folder sitting next to the .pkg, then open it.
