@@ -19,7 +19,7 @@ final class HelperModel: ObservableObject {
     }
     @Published private(set) var openAtLogin = false
 
-    let projectRoot: URL
+    @Published private(set) var projectRoot: URL
     private var timer: Timer?
     private var lastCertificateAttempt: Date? {
         get { UserDefaults.standard.object(forKey: "lastCertificateAttempt") as? Date }
@@ -37,10 +37,59 @@ final class HelperModel: ObservableObject {
     init() {
         UserDefaults.standard.register(defaults: ["autoReinstall": true])
         autoReinstall = UserDefaults.standard.bool(forKey: "autoReinstall")
-        let configured = Bundle.main.object(forInfoDictionaryKey: "SHProjectRoot") as? String
-        projectRoot = URL(fileURLWithPath: configured ?? (NSHomeDirectory() + "/Documents/GitHub/SideHub"))
+        projectRoot = Self.findProjectRoot()
         openAtLogin = SMAppService.mainApp.status == .enabled
         log("SideHub Helper started. Project: \(projectRoot.path)")
+    }
+
+    // MARK: Project folder
+
+    static func isProject(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.appendingPathComponent("App/LiveContainer.xcodeproj").path)
+    }
+
+    /// The SideHub project folder: the one chosen in the menu (or set by the installer),
+    /// else the one this app was built from, else the usual places on any Mac.
+    static func findProjectRoot() -> URL {
+        let home = URL(fileURLWithPath: NSHomeDirectory())
+        var candidates: [URL] = []
+        if let saved = UserDefaults.standard.string(forKey: "projectRoot") { candidates.append(URL(fileURLWithPath: saved)) }
+        if let built = Bundle.main.object(forInfoDictionaryKey: "SHProjectRoot") as? String { candidates.append(URL(fileURLWithPath: built)) }
+        candidates.append(home.appendingPathComponent("Documents/GitHub/SideHub"))
+        for dir in ["Desktop", "Documents", "Downloads", ""] {
+            let base = dir.isEmpty ? home : home.appendingPathComponent(dir)
+            candidates.append(base.appendingPathComponent("SideHub"))
+            let children = (try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []
+            for child in children where child.lastPathComponent.localizedCaseInsensitiveContains("SideHub") {
+                candidates.append(child)
+                candidates.append(child.appendingPathComponent("SideHub"))
+            }
+        }
+        return candidates.first(where: isProject) ?? home.appendingPathComponent("Documents/GitHub/SideHub")
+    }
+
+    var projectFound: Bool { Self.isProject(projectRoot) }
+
+    func chooseProjectFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.message = "Choose the SideHub folder (the one with the App folder inside)."
+        panel.prompt = "Use This Folder"
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, var url = panel.url else { return }
+        if !Self.isProject(url), Self.isProject(url.appendingPathComponent("SideHub")) { url = url.appendingPathComponent("SideHub") }
+        if !Self.isProject(url), Self.isProject(url.deletingLastPathComponent().deletingLastPathComponent()) {
+            url = url.deletingLastPathComponent().deletingLastPathComponent()
+        }
+        guard Self.isProject(url) else {
+            lastMessage = "That folder isn't the SideHub project."
+            return
+        }
+        UserDefaults.standard.set(url.path, forKey: "projectRoot")
+        projectRoot = url
+        lastMessage = "SideHub project: \(url.path)"
+        log("Project folder set to \(url.path)")
     }
 
     // MARK: Config

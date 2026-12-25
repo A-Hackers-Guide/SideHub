@@ -54,6 +54,8 @@ struct HelperMenu: View {
         Toggle("Auto-reinstall Before Expiry", isOn: $model.autoReinstall)
         Toggle("Open at Login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
         Button("Open SideHub Project in Xcode") { model.openProject() }
+            .disabled(!model.projectFound)
+        Button(model.projectFound ? "Choose SideHub Folder…" : "Choose SideHub Folder… (not found)") { model.chooseProjectFolder() }
         Button("Show Log") { model.openLog() }
         Divider()
         Button("Quit SideHub Helper") { NSApp.terminate(nil) }
