@@ -3,7 +3,8 @@
 #   SideHub/                      the Xcode project with everything it needs to build
 #   Install SideHub Helper.pkg    installs the menu bar helper into /Applications
 #   Read Me.txt
-# Usage: scripts/make_mac_bundle.sh [output folder]   (default: ~/Desktop/SideHub for Another Mac)
+# Usage: [TEAM=ABCDE12345] scripts/make_mac_bundle.sh [output folder]   (default: ~/Desktop/SideHub for Another Mac)
+# TEAM picks the Apple team the copy signs with (default: the one in SideHub.local.xcconfig).
 set -euo pipefail
 export COPYFILE_DISABLE=1
 cd "$(dirname "$0")/.."
@@ -67,6 +68,14 @@ rsync -a \
   --exclude 'xcuserdata/' --exclude 'DerivedData/' --exclude '.DS_Store' \
   "$ROOT/" "$OUT/SideHub/"
 
+# One team for every part: drop any team Xcode wrote into single targets, and set the copy's team.
+sed -E -i '' 's/DEVELOPMENT_TEAM = [A-Z0-9]{10};/DEVELOPMENT_TEAM = "$(DEVELOPMENT_TEAM)";/' "$OUT/SideHub/App/LiveContainer.xcodeproj/project.pbxproj"
+if [ -n "${TEAM:-}" ]; then
+  [[ "$TEAM" =~ ^[A-Z0-9]{10}$ ]] || { echo "TEAM must be a 10-character Team ID"; exit 1; }
+  printf 'DEVELOPMENT_TEAM = %s\n' "$TEAM" > "$OUT/SideHub/SideHub.local.xcconfig"
+fi
+echo "• Team: $(sed -n 's/^DEVELOPMENT_TEAM *= *//p' "$OUT/SideHub/SideHub.local.xcconfig")"
+
 echo "• Making the installer…"
 pkgbuild --root "$WORK/root" --scripts "$WORK/scripts" \
   --identifier app.sidehub.helper.pkg --version 1.0 --install-location / \
@@ -93,6 +102,14 @@ Move it first (for example to Documents) if you want it somewhere else.
    The first build downloads a few Swift packages, so it needs internet and takes several minutes.
 
 If the helper says it can't find the project, use menu bar ▸ "Choose SideHub Folder…" and pick the SideHub folder.
+TXT
+
+TEAM_USED="$(sed -n 's/^DEVELOPMENT_TEAM *= *//p' "$OUT/SideHub/SideHub.local.xcconfig")"
+cat >> "$OUT/Read Me.txt" <<TXT
+
+This copy signs with Apple team $TEAM_USED, so it builds the SideHub with bundle ID com.sidehub.app.$TEAM_USED.
+Sign Xcode in with the Apple ID that owns team $TEAM_USED. A SideHub built with a different team is a
+separate app on the iPhone with its own apps and saves.
 TXT
 
 echo "Done: $OUT"
