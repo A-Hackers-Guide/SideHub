@@ -40,6 +40,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 xattr -cr "$APP"
 codesign --force --deep --sign - "$APP"
+xattr -cr "$APP"; find "$APP" -name "._*" -delete
 
 # After install: point the helper at the SideHub folder sitting next to the .pkg, then open it.
 mkdir -p "$WORK/scripts"
