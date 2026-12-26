@@ -17,6 +17,14 @@ The script finds your Team ID, builds SideStore, installs SideHub Helper, and op
 
 On the iPhone the first time: *Settings ▸ General ▸ VPN & Device Management* ▸ trust your Apple ID, and turn on *Settings ▸ Privacy & Security ▸ Developer Mode*.
 
+### Or install the IPA
+
+Each [release](https://github.com/A-Hackers-Guide/SideHub/releases) has an unsigned `SideHub.ipa` (bundle ID `com.sidehub.app`). Install it with SideStore or AltStore, which sign it for your Apple ID. It's a separate app from an Xcode-built SideHub (`com.sidehub.app.<TEAM>`), so it won't see the apps you installed in that one.
+
+## Updating apps inside SideHub
+
+An app running in SideHub can update itself by opening `sidehub://install?url=<link to its IPA>`. SideHub downloads it and, when the bundle ID matches the app that asked, replaces it without prompting (data kept) and reopens it. Install links from anywhere else, such as Safari, still ask *Replace* or *Install as new*.
+
 ## Setup on the iPhone
 
 1. **Apple ID.** *Open SideStore*, sign in, tap *Refresh All* once, then *Import certificate*. Your password goes to Apple through SideStore; SideHub doesn't store it. Required on iOS 26+, where apps inside SideHub must be signed.
