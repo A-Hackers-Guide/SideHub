@@ -9,6 +9,10 @@ import Foundation
 import SwiftUI
 import SideHubJIT
 
+extension Notification.Name {
+    static let sideHubShowSources = Notification.Name("SideHubShowSources")
+}
+
 struct LCTabView: View {
     @State var errorShow = false
     @State var crashReportShow = false
@@ -17,6 +21,8 @@ struct LCTabView: View {
     @EnvironmentObject var sharedModel : SharedModel
     @EnvironmentObject var sceneDelegate: SceneDelegate
     @State var shouldToggleMainWindowOpen = false
+    @State var showSources = false
+    @State var sourceLink: URL?
     @Environment(\.scenePhase) var scenePhase
     @StateObject var downloadHelper = DownloadHelper()
 
@@ -49,6 +55,13 @@ struct LCTabView: View {
                     Label("Settings", systemImage: "gearshape.fill")
                 }
                 .tag(LCTabIdentifier.settings)
+        }
+        .sheet(isPresented: $showSources) {
+            LCSourcesView(isSheet: true, sourceLink: $sourceLink)
+                .environmentObject(sharedModel)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .sideHubShowSources)) { _ in
+            showSources = true
         }
         .downloadAlert(helper: downloadHelper)
         .environmentObject(downloadHelper)
@@ -165,7 +178,10 @@ struct LCTabView: View {
             case "certificate":
                 sharedModel.selectedTab = .settings
             case "source":
-                sharedModel.selectedTab = .apps
+                // No Sources tab in SideHub: show the Sources sheet, which adds the source.
+                sourceLink = url
+                showSources = true
+                return
             default:
                 return
             }

@@ -494,6 +494,13 @@ struct LCSourcesView: View {
     @EnvironmentObject private var sharedModel : SharedModel
     
     @State private var isViewAppeared = false
+    /// SideHub has no Sources tab: the view opens as a sheet (from Settings or a sidehub://source link).
+    var isSheet = false
+    /// A sidehub://source?url= link handed straight to the sheet (the shared deep link would be taken by the Apps tab).
+    var sourceLink: Binding<URL?> = .constant(nil)
+    @Environment(\.dismiss) private var dismiss
+
+    private var isActive: Bool { isSheet || sharedModel.selectedTab == .sources }
     
     var body: some View {
         NavigationView {
@@ -545,6 +552,11 @@ struct LCSourcesView: View {
             }
             .navigationTitle("lc.tabView.sources".loc)
             .toolbar {
+                if isSheet {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done") { dismiss() }
+                    }
+                }
                 ToolbarItem(placement: .topBarLeading) {
                     if viewModel.isRefreshingAll {
                         ProgressView()
@@ -613,12 +625,13 @@ struct LCSourcesView: View {
         .searchable(text: $searchContext.query, placement: .navigationBarDrawer(displayMode: .always))
 
         .onAppear {
-            if sharedModel.selectedTab == .sources {
+            if isActive {
                 viewModel.loadSourcesIfNeeded()
             }
             expandedSources = []
+            takeSourceLink()
             if !isViewAppeared {
-                guard sharedModel.selectedTab == .sources, let link = sharedModel.deepLink else { return }
+                guard isActive, let link = sharedModel.deepLink else { return }
                 sharedModel.deepLink = nil
                 handleURL(url: link)
                 isViewAppeared = true
@@ -633,8 +646,11 @@ struct LCSourcesView: View {
             let newSet = Set(newSources.map { $0.id })
             expandedSources = expandedSources.intersection(newSet)
         }
+        .onChange(of: sourceLink.wrappedValue) { _ in
+            takeSourceLink()
+        }
         .onChange(of: sharedModel.deepLink) { link in
-            guard sharedModel.selectedTab == .sources, let link else { return }
+            guard isActive, let link else { return }
             sharedModel.deepLink = nil
             handleURL(url: link)
         }
@@ -692,6 +708,7 @@ struct LCSourcesView: View {
             errorMessage = "lc.sources.error.missingDownload".loc
             return
         }
+        if isSheet { dismiss() }
         withAnimation {
             DataManager.shared.model.selectedTab = .apps
         }
@@ -712,6 +729,12 @@ struct LCSourcesView: View {
         }
     }
     
+    private func takeSourceLink() {
+        guard let link = sourceLink.wrappedValue else { return }
+        sourceLink.wrappedValue = nil
+        handleURL(url: link)
+    }
+
     func handleURL(url : URL) {
         if url.host == "source" {
             if let components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -722,7 +745,7 @@ struct LCSourcesView: View {
                     }
                 }
                 if let sourceUrl {
-                    DataManager.shared.model.selectedTab = .sources
+                    if !isSheet { DataManager.shared.model.selectedTab = .sources }
                     Task { await handleAddSource(sourceUrl) }
                 }
             }

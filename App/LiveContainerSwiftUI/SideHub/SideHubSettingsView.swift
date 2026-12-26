@@ -199,6 +199,11 @@ struct SideHubSettingsView: View {
     private var dataSection: some View {
         Section {
             Button {
+                NotificationCenter.default.post(name: .sideHubShowSources, object: nil)
+            } label: {
+                Label("App Sources", systemImage: "square.stack.3d.up")
+            }
+            Button {
                 backingUp = true
                 Task.detached {
                     let result = Result { try SideHubBackup.makeFullBackup() }
