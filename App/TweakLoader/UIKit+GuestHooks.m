@@ -510,8 +510,12 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
         return LCControlAppURLHandlingReplaceURL;
     }
 
-    if([urlHost isEqualToString:@"install"]) {
-        LCShowAlert(@"lc.guestTweak.restartToInstall".loc);
+    if([urlHost isEqualToString:@"install"] || [urlHost isEqualToString:@"source"]) {
+        // SideHub: an app running here asked to install (e.g. its own update) or add a source.
+        // Keep the link, switch back to SideHub's own screen, and SideHub opens it there.
+        [NSUserDefaults.lcUserDefaults setObject:url.absoluteString forKey:@"SideHubPendingURL"];
+        NSURL* uiURL = [NSURL URLWithString:[NSString stringWithFormat:@"%@://livecontainer-launch?bundle-name=ui", lcScheme]];
+        LCShowSwitchAppConfirmation(uiURL, @"SideHub", false);
         return LCControlAppURLHandlingStop;
     }
 

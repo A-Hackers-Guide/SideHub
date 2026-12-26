@@ -130,11 +130,24 @@ struct LCTabView: View {
                 }
             }
         }
+        .onAppear { openPendingURL() }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { openPendingURL() }
+        }
         .onOpenURL { url in
             dispatchURL(url: url)
         }
     }
     
+    /// An install or add-source link an app made while it was running inside SideHub (see UIKit+GuestHooks.m).
+    func openPendingURL() {
+        guard let s = UserDefaults.standard.string(forKey: "SideHubPendingURL"), let url = URL(string: s) else { return }
+        UserDefaults.standard.removeObject(forKey: "SideHubPendingURL")
+        SideHubLog.log("update", "Opening link saved by a running app: \(url.host ?? "")")
+        // Give the tabs a moment to appear so they see the deep link change.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { dispatchURL(url: url) }
+    }
+
     func dispatchURL(url: URL) {
         let sideHubHosts: Set<String> = ["refresh", "settings", "widgets", "stats", "status", "apps", "home"]
         if url.scheme?.lowercased() == "sidehub", sideHubHosts.contains(url.host?.lowercased() ?? "") {
