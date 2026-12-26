@@ -429,7 +429,9 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
 
     NSString *lcScheme = NSUserDefaults.lcAppUrlScheme;
     // pass through any url that should not be handled by current lc
-    if(![url.scheme isEqualToString:lcScheme]) {
+    // (SideHub's own sidehub:// links count as this LiveContainer's links)
+    BOOL isSideHubLink = [url.scheme.lowercaseString isEqualToString:@"sidehub"];
+    if(![url.scheme isEqualToString:lcScheme] && !isSideHubLink) {
         return LCControlAppURLHandlingPassThrough;
     }
     NSString* urlHost = url.host;
@@ -513,8 +515,20 @@ static LCControlAppURLHandling LCHandleControlAppURL(NSURL *url, NSString** modi
     if([urlHost isEqualToString:@"install"] || [urlHost isEqualToString:@"source"]) {
         // SideHub: an app running here asked to install (e.g. its own update) or add a source.
         // Keep the link, switch back to SideHub's own screen, and SideHub opens it there.
-        [NSUserDefaults.lcUserDefaults setObject:url.absoluteString forKey:@"SideHubPendingURL"];
+        NSUserDefaults* lcDefaults = NSUserDefaults.lcUserDefaults;
+        [lcDefaults setObject:url.absoluteString forKey:@"SideHubPendingURL"];
         NSURL* uiURL = [NSURL URLWithString:[NSString stringWithFormat:@"%@://livecontainer-launch?bundle-name=ui", lcScheme]];
+        NSString* caller = NSUserDefaults.lcGuestAppId;
+        if([urlHost isEqualToString:@"install"] && caller.length > 0) {
+            // An app asking to install its own update: remember who asked, so SideHub can replace
+            // that app without asking (only if the downloaded IPA has the same bundle ID), then reopen it.
+            [lcDefaults setObject:caller forKey:@"SideHubSelfUpdateBundle"];
+            [lcDefaults setObject:NSDate.date forKey:@"SideHubSelfUpdateDate"];
+            [lcDefaults synchronize];
+            [NSClassFromString(@"LCSharedUtils") launchToGuestAppWithURL:uiURL];
+            return LCControlAppURLHandlingStop;
+        }
+        [lcDefaults removeObjectForKey:@"SideHubSelfUpdateBundle"];
         LCShowSwitchAppConfirmation(uiURL, @"SideHub", false);
         return LCControlAppURLHandlingStop;
     }

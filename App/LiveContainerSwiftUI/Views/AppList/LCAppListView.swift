@@ -665,8 +665,23 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         extract(path, destination, progress)
     }
     
+    /// True when the app with this bundle ID asked, in the last few minutes, to install its own update.
+    /// The request is used up either way.
+    static func takeSelfUpdate(for bundleId: String) -> Bool {
+        let d = UserDefaults.standard
+        defer {
+            d.removeObject(forKey: "SideHubSelfUpdateBundle")
+            d.removeObject(forKey: "SideHubSelfUpdateDate")
+        }
+        guard let caller = d.string(forKey: "SideHubSelfUpdateBundle"), caller == bundleId,
+              let when = d.object(forKey: "SideHubSelfUpdateDate") as? Date,
+              Date.now.timeIntervalSince(when) < 600 else { return false }
+        return true
+    }
+
     func installIpaFile(_ url:URL) async throws {
         let fm = FileManager()
+        var relaunchAfterInstall = false
         
         let installProgress = Progress.discreteProgress(totalUnitCount: 100)
         self.installProgressPercentage = 0.0
@@ -743,7 +758,19 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
                 self.installOptions.append(AppReplaceOption(isReplace: true, nameOfFolderToInstall: app.appInfo.relativeBundlePath, appToReplace: app))
             }
 
-            guard let installOptionChosen = await installReplaceAlert.open() else {
+            // The app itself asked for this update: replace it without asking.
+            let selfUpdate = sameBundleIdApp.count == 1 && Self.takeSelfUpdate(for: newAppInfo.bundleIdentifier()!)
+            if selfUpdate {
+                SideHubLog.log("apps", "Self-update of \(newAppInfo.bundleIdentifier() ?? "?"): replacing without asking")
+                relaunchAfterInstall = true
+            }
+            let chosen: AppReplaceOption?
+            if selfUpdate, let replace = self.installOptions.first(where: { $0.isReplace }) {
+                chosen = replace
+            } else {
+                chosen = await installReplaceAlert.open()
+            }
+            guard let installOptionChosen = chosen else {
                 // user cancelled
                 self.installprogressVisible = false
                 try fm.removeItem(at: payloadPath)
@@ -810,6 +837,12 @@ struct LCAppListView : View, LCAppBannerDelegate, LCAppModelDelegate {
         DispatchQueue.main.async {
             if let appToReplace {
                 let newAppModel = LCAppModel(appInfo: finalNewApp, delegate: self)
+                if relaunchAfterInstall {
+                    // Reopen the updated app, like an App Store update finishing.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                        Task { try? await newAppModel.runApp() }
+                    }
+                }
                 
                 if appToReplace.uiIsHidden {
                     sharedModel.hiddenApps.removeAll { $0 == appToReplace }
