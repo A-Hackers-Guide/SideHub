@@ -246,6 +246,10 @@ final class HelperModel: ObservableObject {
         let derived = projectRoot.appendingPathComponent("build/dd-install")
         var errors: [String] = []
         var installing = false
+        // Xcode reuses a signing profile until it runs out, so a reinstall would keep the old date:
+        // profiles with under 3 days left are set aside, and Xcode makes fresh 7-day ones (put back if that fails)
+        let aside = Self.setAsideOldProfiles(team: team)
+        if !aside.isEmpty { log("Renewing \(aside.count) signing profiles that expire soon") }
         do {
             log("Building SideHub for \(device.name) (team \(team))")
             try await Shell.run("/usr/bin/xcrun", [
@@ -259,10 +263,12 @@ final class HelperModel: ObservableObject {
             ], timeout: 1800, onLine: { line in
                 if line.contains("error:") { Task { @MainActor in self.log(line); errors.append(line) } }
             })
+            Self.dropAside(aside)
             busy = "Installing on \(device.name)…"; installing = true
             let app = derived.appendingPathComponent("Build/Products/Release-iphoneos/LiveContainer.app")
             try await DeviceControl.install(app: app, device: device)
-            let done = "SideHub reinstalled on \(device.name) — signed for 7 more days"
+            let until = Self.profileExpiry(app.appendingPathComponent("embedded.mobileprovision"))
+            let done = "SideHub reinstalled on \(device.name)" + (until.map { " — signed until \($0.formatted(date: .abbreviated, time: .shortened))" } ?? "")
             notify("SideHub refreshed", "Reinstalled on \(device.name). Your apps and saves were kept.")
             log(done)
             // Not busy any more, or tick() would skip the status check it's here for.
@@ -271,11 +277,51 @@ final class HelperModel: ObservableObject {
             lastMessage = done
         } catch {
             busy = nil
+            if !installing { Self.putBack(aside) }
             let why = Self.reason(errors: errors, error: error, team: team, installing: installing)
             lastMessage = "Reinstall failed: \(why)"
             notify("SideHub reinstall failed", why)
             log(lastMessage)
         }
+    }
+
+    static let profilesDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Developer/Xcode/UserData/Provisioning Profiles")
+    static let asideDir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/SideHub Helper/Old Profiles")
+
+    /// what a .mobileprovision says: its name and when it runs out
+    static func profileInfo(_ url: URL) -> (name: String, team: String, expires: Date)? {
+        guard let data = try? Data(contentsOf: url),
+              let start = data.range(of: Data("<?xml".utf8)), let end = data.range(of: Data("</plist>".utf8)),
+              let plist = try? PropertyListSerialization.propertyList(from: data[start.lowerBound..<end.upperBound], format: nil) as? [String: Any],
+              let expires = plist["ExpirationDate"] as? Date else { return nil }
+        return (plist["Name"] as? String ?? "", (plist["TeamIdentifier"] as? [String])?.first ?? "", expires)
+    }
+
+    static func profileExpiry(_ url: URL) -> Date? { profileInfo(url)?.expires }
+
+    /// SideHub's profiles for this team with under 3 days left, moved out of Xcode's folder
+    static func setAsideOldProfiles(team: String) -> [(from: URL, to: URL)] {
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: profilesDir, includingPropertiesForKeys: nil) else { return [] }
+        let soon = Date().addingTimeInterval(3 * 86400)
+        var moved: [(URL, URL)] = []
+        try? fm.createDirectory(at: asideDir, withIntermediateDirectories: true)
+        for f in files where f.pathExtension == "mobileprovision" {
+            guard let info = profileInfo(f), info.team == team, info.name.contains("com.sidehub.app."), info.expires < soon else { continue }
+            let to = asideDir.appendingPathComponent(f.lastPathComponent)
+            try? fm.removeItem(at: to)
+            if (try? fm.moveItem(at: f, to: to)) != nil { moved.append((f, to)) }
+        }
+        return moved
+    }
+
+    static func putBack(_ moved: [(from: URL, to: URL)]) {
+        for m in moved { try? FileManager.default.moveItem(at: m.to, to: m.from) }
+    }
+
+    /// the build made fresh ones: the old copies aren't needed
+    static func dropAside(_ moved: [(from: URL, to: URL)]) {
+        for m in moved { try? FileManager.default.removeItem(at: m.to) }
     }
 
     /// A plain reason for a failed reinstall, instead of xcodebuild's output
