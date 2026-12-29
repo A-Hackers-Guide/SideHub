@@ -8,7 +8,19 @@ import SwiftUI
 /// Starts the helper's work as soon as it opens, even if macOS hides the menu bar icon
 final class HelperAppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
-        Task { @MainActor in HelperModel.shared.start() }
+        // opened by you (not at login): show the window, in case the menu bar has no room for the icon
+        let event = NSAppleEventManager.shared().currentAppleEvent
+        let atLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        Task { @MainActor in
+            HelperModel.shared.start()
+            if !atLogin { HelperWindow.show() }
+        }
+    }
+
+    /// double-clicking the app while it's running opens the window
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        Task { @MainActor in HelperWindow.show() }
+        return true
     }
 }
 
@@ -48,6 +60,7 @@ struct HelperMenu: View {
         Text(model.lastMessage)
 
         Divider()
+        Button("Open Window…") { HelperWindow.show() }
         Button("Check Now") { Task { await model.tick() } }
             .keyboardShortcut("r")
             .disabled(model.busy != nil)

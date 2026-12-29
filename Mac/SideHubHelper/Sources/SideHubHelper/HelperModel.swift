@@ -58,6 +58,9 @@ final class HelperModel: ObservableObject {
         if let saved = UserDefaults.standard.string(forKey: "projectRoot") { candidates.append(URL(fileURLWithPath: saved)) }
         if let built = Bundle.main.object(forInfoDictionaryKey: "SHProjectRoot") as? String { candidates.append(URL(fileURLWithPath: built)) }
         candidates.append(home.appendingPathComponent("Documents/GitHub/SideHub"))
+        // the known places first: listing Desktop/Documents/Downloads makes macOS ask for permission and
+        // the helper waits on that question, so only look around when the project isn't where it was
+        if let known = candidates.first(where: isProject) { return known }
         for dir in ["Desktop", "Documents", "Downloads", ""] {
             let base = dir.isEmpty ? home : home.appendingPathComponent(dir)
             candidates.append(base.appendingPathComponent("SideHub"))
