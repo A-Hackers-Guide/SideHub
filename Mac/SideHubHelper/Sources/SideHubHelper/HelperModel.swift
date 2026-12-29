@@ -20,6 +20,10 @@ final class HelperModel: ObservableObject {
         didSet { UserDefaults.standard.set(autoReinstall, forKey: "autoReinstall") }
     }
     @Published private(set) var openAtLogin = false
+    /// a Dock icon: click it to bring the window up (handy when the menu bar is full)
+    @Published var showInDock: Bool {
+        didSet { UserDefaults.standard.set(showInDock, forKey: "showInDock"); applyDock() }
+    }
 
     @Published private(set) var projectRoot: URL
     private var timer: Timer?
@@ -37,8 +41,9 @@ final class HelperModel: ObservableObject {
     }
 
     init() {
-        UserDefaults.standard.register(defaults: ["autoReinstall": true])
+        UserDefaults.standard.register(defaults: ["autoReinstall": true, "showInDock": true])
         autoReinstall = UserDefaults.standard.bool(forKey: "autoReinstall")
+        showInDock = UserDefaults.standard.bool(forKey: "showInDock")
         projectRoot = Self.findProjectRoot()
         openAtLogin = SMAppService.mainApp.status == .enabled
         log("SideHub Helper started. Project: \(projectRoot.path)")
@@ -293,6 +298,27 @@ final class HelperModel: ObservableObject {
             return String(first.split(separator: ":").dropFirst(2).joined(separator: ":").trimmingCharacters(in: .whitespaces).prefix(200))
         }
         return String(text.prefix(200))
+    }
+
+    func applyDock() {
+        NSApp.setActivationPolicy(showInDock ? .regular : .accessory)
+        if showInDock { NSApp.applicationIconImage = Self.dockIcon() }
+    }
+
+    /// a simple icon (the app bundle has none): the iPhone symbol on a rounded square
+    static func dockIcon() -> NSImage {
+        let size = NSSize(width: 512, height: 512)
+        return NSImage(size: size, flipped: false) { rect in
+            let bg = NSBezierPath(roundedRect: rect.insetBy(dx: 40, dy: 40), xRadius: 96, yRadius: 96)
+            NSGradient(starting: NSColor(calibratedRed: 0.20, green: 0.55, blue: 1.0, alpha: 1),
+                       ending: NSColor(calibratedRed: 0.10, green: 0.25, blue: 0.75, alpha: 1))?.draw(in: bg, angle: -90)
+            let cfg = NSImage.SymbolConfiguration(pointSize: 250, weight: .regular).applying(.init(paletteColors: [.white, .white]))
+            if let sym = NSImage(systemSymbolName: "iphone.gen3.badge.checkmark", accessibilityDescription: nil)?.withSymbolConfiguration(cfg) {
+                let s = sym.size
+                sym.draw(in: NSRect(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2, width: s.width, height: s.height))
+            }
+            return true
+        }
     }
 
     func setOpenAtLogin(_ on: Bool) {

@@ -12,6 +12,7 @@ final class HelperAppDelegate: NSObject, NSApplicationDelegate {
         let event = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
         Task { @MainActor in
+            HelperModel.shared.applyDock()
             HelperModel.shared.start()
             if !atLogin { HelperWindow.show() }
         }
@@ -73,6 +74,7 @@ struct HelperMenu: View {
 
         Divider()
         Toggle("Auto-reinstall Before Expiry", isOn: $model.autoReinstall)
+        Toggle("Show in Dock", isOn: $model.showInDock)
         Toggle("Open at Login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
         Button("Open SideHub Project in Xcode") { model.openProject() }
             .disabled(!model.projectFound)

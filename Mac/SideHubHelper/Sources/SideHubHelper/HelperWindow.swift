@@ -19,8 +19,12 @@ enum HelperWindow {
             w.center()
             window = w
         }
-        NSApp.activate(ignoringOtherApps: true)
+        // to the front, above whatever you're working in
+        NSApp.unhide(nil)
+        if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+        window?.deminiaturize(nil)
         window?.makeKeyAndOrderFront(nil)
+        window?.orderFrontRegardless()
     }
 }
 
@@ -74,6 +78,7 @@ struct HelperWindowView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("Reinstall automatically before it expires", isOn: $model.autoReinstall)
                 Toggle("Open at login", isOn: Binding(get: { model.openAtLogin }, set: { model.setOpenAtLogin($0) }))
+                Toggle("Show in Dock (click it to open this window)", isOn: $model.showInDock)
             }
 
             HStack {
@@ -85,7 +90,7 @@ struct HelperWindowView: View {
             }
             .controlSize(.small)
 
-            Text("Can't see the iPhone icon in the menu bar? macOS hides icons when the menu bar is full. Double-click SideHub Helper in Applications to open this window.")
+            Text("Can't see the iPhone icon in the menu bar? macOS hides icons when the menu bar is full. Click SideHub Helper in the Dock, or double-click it in Applications, to open this window.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(20)
