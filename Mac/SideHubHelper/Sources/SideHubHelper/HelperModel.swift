@@ -9,6 +9,8 @@ import ServiceManagement
 
 @MainActor
 final class HelperModel: ObservableObject {
+    static let shared = HelperModel()
+    private var started = false
     @Published private(set) var phone: PhoneDevice?
     @Published private(set) var hubInstalled = false
     @Published private(set) var status: HubStatus?
@@ -109,6 +111,9 @@ final class HelperModel: ObservableObject {
     // MARK: Loop
 
     func start() {
+        guard !started else { return }      // the app delegate and the menu bar icon both call this
+        started = true
+        log("Watching for the iPhone (checks every 10 minutes)")
         if !openAtLogin && !UserDefaults.standard.bool(forKey: "askedLoginItem") {
             UserDefaults.standard.set(true, forKey: "askedLoginItem")
             setOpenAtLogin(true)

@@ -5,9 +5,17 @@
 
 import SwiftUI
 
+/// Starts the helper's work as soon as it opens, even if macOS hides the menu bar icon
+final class HelperAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in HelperModel.shared.start() }
+    }
+}
+
 @main
 struct SideHubHelperApp: App {
-    @StateObject private var model = HelperModel()
+    @NSApplicationDelegateAdaptor(HelperAppDelegate.self) private var delegate
+    @StateObject private var model = HelperModel.shared
 
     var body: some Scene {
         MenuBarExtra {
