@@ -78,8 +78,8 @@ struct SideHubSettingsView: View {
                     }
                 }
                 LabeledContent("Signing", value: status.expiryText)
-                if let last = account.lastRefresh {
-                    LabeledContent("Last refresh", value: last.formatted(.relative(presentation: .named)))
+                if let last = status.signedAt {
+                    LabeledContent("Last signed", value: last.formatted(.relative(presentation: .named)))
                 }
                 LabeledContent("Certificate", value: status.certificateReady ? "Ready" : "Not made yet")
                 Button {

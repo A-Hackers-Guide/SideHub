@@ -19,6 +19,8 @@ final class SideHubStatus: ObservableObject {
 
     @Published private(set) var jit: SideHubJIT.Status = .noPairingFile
     @Published private(set) var expiry: Date?
+    /// when the installed copy was signed (a reinstall from the Mac counts, not only an in-app refresh)
+    @Published private(set) var signedAt: Date?
     @Published private(set) var certificateReady = false
     @Published private(set) var helperLastSeen: Date?
     @Published var lastJITResult: String?
@@ -63,6 +65,7 @@ final class SideHubStatus: ObservableObject {
         importFromInbox()
         // The later of the profile SideHub was installed with and the newest profiles SideHub installed itself.
         expiry = [Self.readProvisioningExpiry(), SideHubAccount.shared.profilesExpiry].compactMap { $0 }.max()
+        signedAt = [Self.readProvisioning("CreationDate"), SideHubAccount.shared.lastRefresh].compactMap { $0 }.max()
         certificateReady = LCSharedUtils.certificatePassword() != nil
         helperLastSeen = Self.readHelperLastSeen()
         if connect { SideHubJIT.connect() }
@@ -151,7 +154,9 @@ final class SideHubStatus: ObservableObject {
     // MARK: Signing expiry
 
     /// Expiration of the hub's own provisioning profile (7 days on a free Apple ID).
-    static func readProvisioningExpiry() -> Date? {
+    static func readProvisioningExpiry() -> Date? { readProvisioning("ExpirationDate") }
+
+    static func readProvisioning(_ key: String) -> Date? {
         guard let url = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"),
               let data = try? Data(contentsOf: url),
               let start = data.range(of: Data("<?xml".utf8)),
@@ -159,7 +164,7 @@ final class SideHubStatus: ObservableObject {
         else { return nil }
         let plistData = data.subdata(in: start.lowerBound..<end.upperBound)
         let plist = try? PropertyListSerialization.propertyList(from: plistData, format: nil) as? [String: Any]
-        return plist?["ExpirationDate"] as? Date
+        return plist?[key] as? Date
     }
 
     var expiryText: String {
