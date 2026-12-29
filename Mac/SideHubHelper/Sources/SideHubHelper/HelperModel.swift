@@ -222,10 +222,19 @@ final class HelperModel: ObservableObject {
             return
         }
         lastReinstallAttempt = Date()
+        // Always the team saved by setup.sh: the project file itself may name another team (an old edit did once).
+        guard let team = teamID, team.count == 10, team.allSatisfy({ $0.isASCII && ($0.isUppercase || $0.isNumber) }) else {
+            lastMessage = "Reinstall failed: no team saved. Run scripts/setup.sh in the SideHub folder once."
+            notify("SideHub reinstall failed", "No Apple developer team saved for SideHub. Run scripts/setup.sh once.")
+            log(lastMessage)
+            return
+        }
         busy = "Building SideHub…"
         let derived = projectRoot.appendingPathComponent("build/dd-install")
+        var errors: [String] = []
+        var installing = false
         do {
-            log("Building SideHub for \(device.name)")
+            log("Building SideHub for \(device.name) (team \(team))")
             try await Shell.run("/usr/bin/xcrun", [
                 "xcodebuild", "build",
                 "-project", projectRoot.appendingPathComponent("App/LiveContainer.xcodeproj").path,
@@ -233,10 +242,11 @@ final class HelperModel: ObservableObject {
                 "-destination", "id=\(device.udid)",
                 "-derivedDataPath", derived.path,
                 "-allowProvisioningUpdates", "-allowProvisioningDeviceRegistration",
+                "DEVELOPMENT_TEAM=\(team)",
             ], timeout: 1800, onLine: { line in
-                if line.contains("error:") { Task { @MainActor in self.log(line) } }
+                if line.contains("error:") { Task { @MainActor in self.log(line); errors.append(line) } }
             })
-            busy = "Installing on \(device.name)…"
+            busy = "Installing on \(device.name)…"; installing = true
             let app = derived.appendingPathComponent("Build/Products/Release-iphoneos/LiveContainer.app")
             try await DeviceControl.install(app: app, device: device)
             let done = "SideHub reinstalled on \(device.name) — signed for 7 more days"
@@ -248,10 +258,33 @@ final class HelperModel: ObservableObject {
             lastMessage = done
         } catch {
             busy = nil
-            lastMessage = "Reinstall failed: \(error.localizedDescription)"
-            notify("SideHub reinstall failed", "Open Xcode ▸ Settings ▸ Accounts and check you're signed in, then try again.")
+            let why = Self.reason(errors: errors, error: error, team: team, installing: installing)
+            lastMessage = "Reinstall failed: \(why)"
+            notify("SideHub reinstall failed", why)
             log(lastMessage)
         }
+    }
+
+    /// A plain reason for a failed reinstall, instead of xcodebuild's output
+    static func reason(errors: [String], error: Error, team: String, installing: Bool) -> String {
+        let all = (errors + [error.localizedDescription]).joined(separator: "\n")
+        if all.contains("No Accounts") {
+            return "Xcode isn't signed in to your Apple ID. Open Xcode ▸ Settings ▸ Accounts, add it, then try again."
+        }
+        if all.contains("No profiles for") || all.contains("provisioning profile") {
+            return "No signing profile for team \(team). Sign in to Xcode ▸ Settings ▸ Accounts with that Apple ID, then try again."
+        }
+        if all.contains("certificate") {
+            return "Your Apple Development certificate is missing or expired. Open Xcode ▸ Settings ▸ Accounts ▸ Manage Certificates."
+        }
+        let text = error.localizedDescription
+        if installing {
+            return "Built, but couldn't install. Unlock your iPhone, keep it on the same Wi-Fi as this Mac, then try again."
+        }
+        if let first = errors.first {
+            return String(first.split(separator: ":").dropFirst(2).joined(separator: ":").trimmingCharacters(in: .whitespaces).prefix(200))
+        }
+        return String(text.prefix(200))
     }
 
     func setOpenAtLogin(_ on: Bool) {
